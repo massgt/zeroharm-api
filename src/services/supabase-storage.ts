@@ -1,24 +1,31 @@
-import { createClient } from "@supabase/supabase-js";
-
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 const BUCKET_NAME = "safety-campaigns";
+let supabase: SupabaseClient | undefined;
 
-if (!supabaseUrl) {
-	throw new Error("SUPABASE_URL is not configured");
+function getSupabaseClient(): SupabaseClient {
+	if (supabase) return supabase;
+
+	const supabaseUrl = process.env.SUPABASE_URL;
+	const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+	if (!supabaseUrl) {
+		throw new Error("Supabase Storage is not configured: SUPABASE_URL is missing.");
+	}
+
+	if (!supabaseServiceRoleKey) {
+		throw new Error("Supabase Storage is not configured: SUPABASE_SERVICE_ROLE_KEY is missing.");
+	}
+
+	supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
+		auth: {
+			autoRefreshToken: false,
+			persistSession: false,
+		},
+	});
+
+	return supabase;
 }
-
-if (!supabaseServiceRoleKey) {
-	throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured");
-}
-
-const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
-	auth: {
-		autoRefreshToken: false,
-		persistSession: false,
-	},
-});
 
 export async function uploadSafetyCampaignImage(params: {
 	path: string;
@@ -26,8 +33,9 @@ export async function uploadSafetyCampaignImage(params: {
 	contentType: string;
 }) {
 	const { path, buffer, contentType } = params;
+	const client = getSupabaseClient();
 
-	const { error } = await supabase.storage
+	const { error } = await client.storage
 		.from(BUCKET_NAME)
 		.upload(path, buffer, {
 			contentType,
@@ -40,7 +48,7 @@ export async function uploadSafetyCampaignImage(params: {
 		);
 	}
 
-	const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path);
+	const { data } = client.storage.from(BUCKET_NAME).getPublicUrl(path);
 
 	return {
 		path,
@@ -49,7 +57,8 @@ export async function uploadSafetyCampaignImage(params: {
 }
 
 export async function deleteSafetyCampaignImage(path: string) {
-	const { error } = await supabase.storage.from(BUCKET_NAME).remove([path]);
+	const client = getSupabaseClient();
+	const { error } = await client.storage.from(BUCKET_NAME).remove([path]);
 
 	if (error) {
 		throw new Error(
