@@ -2,7 +2,7 @@ import {
   createHmac, randomBytes, scryptSync, timingSafeEqual,
 } from "node:crypto";
 import type { RequestHandler, Response } from "express";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, teamMembersTable, userAccountsTable } from "../db/index.js";
 
 const COOKIE_NAME = "zh_session";
