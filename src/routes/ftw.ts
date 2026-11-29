@@ -19,7 +19,7 @@ type AnswerInput = {
 };
 
 
-router.get("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), async (_req, res): Promise<void> => {
+router.get("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
   const versions = await db.select().from(ftwQuestionnaireVersionsTable)
     .orderBy(desc(ftwQuestionnaireVersionsTable.createdAt)).limit(100);
   res.json(versions);
@@ -148,7 +148,7 @@ router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, 
   })) });
 });
 
-router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   if (!actor.nik) {
     res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
@@ -248,10 +248,10 @@ router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req,
   }
 });
 
-router.get("/ftw/history", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
-  if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
+  if (actor.role === "te" && requestedNik && requestedNik !== actor.nik) {
     res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" });
     return;
   }
