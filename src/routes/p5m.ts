@@ -25,7 +25,7 @@ router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req
 
 router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
   const [schedule] = await db.select().from(p5mSchedulesTable)
-    .where(eq(p5mSchedulesTable.id, req.params.id)).limit(1);
+    .where(eq(p5mSchedulesTable.id, String(req.params.id))).limit(1);
   if (!schedule) {
     res.status(404).json({ error: "P5M schedule not found" });
     return;
