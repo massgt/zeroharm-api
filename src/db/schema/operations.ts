@@ -12,6 +12,7 @@ export const userAccountsTable = pgTable("user_accounts", {
   role: text("role").notNull(),
   nik: text("nik").references(() => teamMembersTable.nik, { onUpdate: "cascade", onDelete: "restrict" }),
   isActive: boolean("is_active").notNull().default(true),
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
