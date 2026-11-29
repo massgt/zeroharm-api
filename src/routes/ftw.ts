@@ -17,6 +17,92 @@ type AnswerInput = {
   selectedOptionIds?: unknown;
 };
 
+
+router.get("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), async (_req, res): Promise<void> => {
+  const versions = await db.select().from(ftwQuestionnaireVersionsTable)
+    .orderBy(desc(ftwQuestionnaireVersionsTable.createdAt)).limit(100);
+  res.json(versions);
+});
+
+router.post("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), async (req, res): Promise<void> => {
+  const category = req.body?.category;
+  const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+  const description = typeof req.body?.description === "string" ? req.body.description.trim() : null;
+  const questions = Array.isArray(req.body?.questions) ? req.body.questions : [];
+  if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(category) || !title ||
+      questions.length === 0 || questions.length > 100) {
+    res.status(400).json({ error: "Kategori, judul, dan daftar pertanyaan wajib diisi" });
+    return;
+  }
+  const allowedTypes = ["BOOLEAN", "SINGLE_CHOICE", "MULTIPLE_CHOICE", "TEXT", "NUMBER"];
+  const normalized = questions.map((question: any, index: number) => {
+    const answerType = question?.answerType;
+    const questionText = typeof question?.questionText === "string" ? question.questionText.trim() : "";
+    const options = Array.isArray(question?.options) ? question.options : [];
+    return {
+      sequenceNo: index + 1,
+      questionText,
+      answerType,
+      isRequired: question?.isRequired !== false,
+      helpText: typeof question?.helpText === "string" ? question.helpText.trim() : null,
+      options: options.map((option: any, optionIndex: number) => ({
+        sequenceNo: optionIndex + 1,
+        optionLabel: typeof option?.label === "string" ? option.label.trim() : "",
+        optionValue: typeof option?.value === "string" ? option.value.trim() : "",
+      })),
+    };
+  });
+  if (normalized.some((question) => !question.questionText ||
+      !allowedTypes.includes(question.answerType) ||
+      (["SINGLE_CHOICE", "MULTIPLE_CHOICE"].includes(question.answerType) &&
+        (question.options.length < 2 || question.options.some((option: any) => !option.optionLabel || !option.optionValue)))
+  )) {
+    res.status(400).json({ error: "Format pertanyaan atau pilihan jawaban tidak valid" });
+    return;
+  }
+  const actor = res.locals.account as AccountSession;
+  const [latest] = await db.select({ versionNo: ftwQuestionnaireVersionsTable.versionNo })
+    .from(ftwQuestionnaireVersionsTable)
+    .where(eq(ftwQuestionnaireVersionsTable.category, category))
+    .orderBy(desc(ftwQuestionnaireVersionsTable.versionNo)).limit(1);
+  const versionNo = (latest?.versionNo ?? 0) + 1;
+  const result = await db.transaction(async (tx) => {
+    await tx.update(ftwQuestionnaireVersionsTable).set({ isActive: false })
+      .where(and(
+        eq(ftwQuestionnaireVersionsTable.category, category),
+        eq(ftwQuestionnaireVersionsTable.isActive, true),
+      ));
+    const [version] = await tx.insert(ftwQuestionnaireVersionsTable).values({
+      category, versionNo, title, description, isActive: true,
+      createdBy: actor.id, effectiveFrom: new Date().toISOString().slice(0, 10),
+    }).returning();
+    const createdQuestions = [];
+    for (const question of normalized) {
+      const [created] = await tx.insert(ftwQuestionsTable).values({
+        versionId: version.id,
+        sequenceNo: question.sequenceNo,
+        questionText: question.questionText,
+        answerType: question.answerType,
+        isRequired: question.isRequired,
+        helpText: question.helpText,
+      }).returning();
+      let options: typeof ftwQuestionOptionsTable.$inferSelect[] = [];
+      if (question.options.length) {
+        options = await tx.insert(ftwQuestionOptionsTable).values(
+          question.options.map((option: any) => ({ ...option, questionId: created.id })),
+        ).returning();
+      }
+      createdQuestions.push({ ...created, options });
+    }
+    await tx.insert(auditLogsTable).values({
+      actorUserId: actor.id, action: "create_version", entityType: "ftw_questionnaire",
+      entityId: version.id, details: { category, versionNo, questionCount: createdQuestions.length },
+    });
+    return { ...version, questions: createdQuestions };
+  });
+  res.status(201).json(result);
+});
+
 router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
