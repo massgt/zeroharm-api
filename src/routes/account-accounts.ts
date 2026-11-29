@@ -10,7 +10,16 @@ import {
 } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 router.post("/auth/login", async (req, res): Promise<void> => {
+  const key = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const attempts = loginAttempts.get(key);
+  if (attempts && attempts.resetAt > now && attempts.count >= 10) {
+    res.status(429).json({ error: "Terlalu banyak percobaan login. Coba lagi 15 menit." }); return;
+  }
+  if (!attempts || attempts.resetAt <= now) loginAttempts.set(key, { count: 1, resetAt: now + 15 * 60 * 1000 });
+  else attempts.count += 1;
   const nik = typeof req.body?.nik === "string" ? req.body.nik.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!nik || !password || nik.length > 64) {
@@ -42,6 +51,7 @@ router.post("/auth/login", async (req, res): Promise<void> => {
       .where(eq(userAccountsTable.id, account.id));
     account = { ...account, role };
   }
+  loginAttempts.delete(key);
   await db.insert(auditLogsTable).values({
     actorUserId: account.id, action: "login", entityType: "user_account",
     entityId: account.id, details: { nik, role },
