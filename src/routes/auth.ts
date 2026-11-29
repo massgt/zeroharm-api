@@ -13,11 +13,27 @@ const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function originAllowed(origin: string | undefined): boolean {
 	if (!origin) return true;
+
 	const allowed = (process.env.FRONTEND_ORIGINS ?? "")
 		.split(",")
 		.map((value) => value.trim())
 		.filter(Boolean);
-	return allowed.includes(origin);
+
+	const isDashboardPreviewOrigin =
+		process.env.VERCEL_ENV === "preview" &&
+		/^https:\/\/zeroharm-dashboard(?:-[a-z0-9-]+)?-sigit-wijayas-projects\.vercel\.app$/.test(
+			origin,
+		);
+
+	const isDashboardProductionOrigin =
+		process.env.VERCEL_ENV === "production" &&
+		origin === "https://m-safe.vercel.app";
+
+	return (
+		allowed.includes(origin) ||
+		isDashboardPreviewOrigin ||
+		isDashboardProductionOrigin
+	);
 }
 
 function getSecret(): string {
