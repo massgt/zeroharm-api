@@ -39,16 +39,30 @@ router.post("/auth/login", async (req, res): Promise<void> => {
   if (!account) {
     if (password !== nik) { res.status(401).json({ error: "Username atau password salah" }); return; }
     const [created] = await db.insert(userAccountsTable).values({
-      username: nik, nik, role, passwordHash: hashAccountPassword(nik), mustChangePassword: true,
+      username: nik, nik, role, passwordHash: hashAccountPassword(nik), mustChangePassword: true, authMigrated: true,
     }).returning();
     account = created;
   } else {
-    if (!account.isActive || !verifyAccountPassword(password, account.passwordHash)) {
+    if (!account.isActive) {
       res.status(401).json({ error: "Username atau password salah" }); return;
     }
-    await db.update(userAccountsTable).set({ role, lastLoginAt: new Date(), updatedAt: new Date() })
-      .where(eq(userAccountsTable.id, account.id));
-    account = { ...account, role };
+    if (!account.authMigrated) {
+      if (password !== nik) {
+        res.status(401).json({ error: "Password awal akun adalah NIK personel" }); return;
+      }
+      await db.update(userAccountsTable).set({
+        passwordHash: hashAccountPassword(nik), mustChangePassword: true,
+        authMigrated: true, role, lastLoginAt: new Date(), updatedAt: new Date(),
+      }).where(eq(userAccountsTable.id, account.id));
+      account = { ...account, role, mustChangePassword: true, authMigrated: true };
+    } else {
+      if (!verifyAccountPassword(password, account.passwordHash)) {
+        res.status(401).json({ error: "Username atau password salah" }); return;
+      }
+      await db.update(userAccountsTable).set({ role, lastLoginAt: new Date(), updatedAt: new Date() })
+        .where(eq(userAccountsTable.id, account.id));
+      account = { ...account, role };
+    }
   }
   loginAttempts.delete(key);
   await db.insert(auditLogsTable).values({
