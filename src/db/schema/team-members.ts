@@ -13,6 +13,7 @@ export const teamMembersTable = pgTable("team_members", {
 	isActive: boolean("is_active").notNull().default(true),
 
 	isSapParticipant: boolean("is_sap_participant").notNull().default(true),
+	ftwCategory: text("ftw_category").notNull().default("GENERAL"),
 
 	// Shared categories
 	targetTta: integer("target_tta").notNull().default(0),
