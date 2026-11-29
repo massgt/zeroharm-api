@@ -1,25 +1,72 @@
-import express from "express";
+import express, { type Express } from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
 import pinoHttp from "pino-http";
-import { logger } from "./lib/logger.js";
 import router from "./routes/index.js";
+import { logger } from "./lib/logger.js";
+import path from "node:path";
 
-const app = express();
+const app: Express = express();
 
-// Keep the request logger enabled: it also provides the req.log typing
-// expected by route handlers.
-app.use(pinoHttp({ logger }));
+app.use(
+	pinoHttp({
+		logger,
+		serializers: {
+			req(req) {
+				return {
+					id: req.id,
+					method: req.method,
+					url: req.url?.split("?")[0],
+				};
+			},
+			res(res) {
+				return {
+					statusCode: res.statusCode,
+				};
+			},
+		},
+	}),
+);
 
-app.get("/api/healthz", (_req, res) => {
-	res.status(200).json({
-		status: "ok",
-		diagnostic: "router-import-isolation",
-	});
-});
+const allowedOrigins = (process.env.FRONTEND_ORIGINS ?? "")
+	.split(",")
+	.map((origin) => origin.trim())
+	.filter(Boolean);
 
+// Allow only this project's Vercel dashboard preview URLs in preview deployments.
+// Production continues to use the explicit FRONTEND_ORIGINS allowlist.
+const isDashboardPreviewOrigin = (origin: string) =>
+	process.env.VERCEL_ENV === "preview" &&
+	/^https:\/\/zeroharm-dashboard(?:-[a-z0-9-]+)?-sigit-wijayas-projects\.vercel\.app$/.test(
+		origin,
+	);
+
+const isDashboardProductionOrigin = (origin: string) =>
+	process.env.VERCEL_ENV === "production" &&
+	origin === "https://m-safe.vercel.app";
+
+app.use(
+	cors({
+		credentials: true,
+		origin(origin, callback) {
+			if (
+				!origin ||
+				allowedOrigins.includes(origin) ||
+				isDashboardPreviewOrigin(origin) ||
+				isDashboardProductionOrigin(origin)
+			) {
+				callback(null, true);
+				return;
+			}
+			callback(new Error("Origin not allowed by CORS"));
+		},
+	}),
+);
+
+app.use(cookieParser());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use("/uploads", express.static(path.resolve("uploads")));
 app.use("/api", router);
-
-app.get("/", (_req, res) => {
-	res.status(200).json({ status: "ok", service: "zeroharm-api-diagnostic" });
-});
 
 export default app;
