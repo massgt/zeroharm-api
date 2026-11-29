@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable,
@@ -14,7 +14,7 @@ const reportingRoles = ["supervisor", "hse"] as const;
 router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
   const from = typeof req.query.from === "string" ? req.query.from : undefined;
   const to = typeof req.query.to === "string" ? req.query.to : undefined;
-  const conditions = [];
+  const conditions: SQL[] = [];
   if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
   if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
   const rows = await db.select().from(p5mSchedulesTable)
@@ -38,7 +38,7 @@ router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async 
       .where(eq(p5mSubmissionsTable.scheduleId, schedule.id))
       .orderBy(asc(p5mSubmissionsTable.shift), desc(p5mSubmissionsTable.submittedAt)),
   ]);
-  const submissionIds = submissions.map((item) => item.id);
+  const submissionIds = submissions.map((item: typeof p5mSubmissionsTable.$inferSelect) => item.id);
   const results = submissionIds.length
     ? await db.select().from(p5mSubmissionItemsTable)
         .where(inArray(p5mSubmissionItemsTable.submissionId, submissionIds))
@@ -46,9 +46,9 @@ router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async 
   res.json({
     ...schedule,
     items,
-    submissions: submissions.map((submission) => ({
+    submissions: submissions.map((submission: typeof p5mSubmissionsTable.$inferSelect) => ({
       ...submission,
-      items: results.filter((item) => item.submissionId === submission.id),
+      items: results.filter((item: typeof p5mSubmissionItemsTable.$inferSelect) => item.submissionId === submission.id),
     })),
   });
 });
@@ -68,7 +68,7 @@ router.post("/p5m/schedules", requireAccountRoles(...scheduleManagerRoles), asyn
     activityDetail: typeof item?.activityDetail === "string" ? item.activityDetail.trim() : null,
     location: typeof item?.location === "string" ? item.location.trim() : null,
   }));
-  if (normalized.some((item) => !item.activityTitle || item.activityTitle.length > 240)) {
+  if (normalized.some((item: { activityTitle: string }) => !item.activityTitle || item.activityTitle.length > 240)) {
     res.status(400).json({ error: "Setiap aktivitas wajib memiliki judul maksimal 240 karakter" });
     return;
   }
@@ -79,7 +79,7 @@ router.post("/p5m/schedules", requireAccountRoles(...scheduleManagerRoles), asyn
         scheduleDate, title, notes, status: "published", createdBy: actor.id,
       }).returning();
       const insertedItems = await tx.insert(p5mScheduleItemsTable).values(
-        normalized.map((item) => ({ ...item, scheduleId: schedule.id })),
+        normalized.map((item: { sequenceNo: number; activityTitle: string; activityDetail: string | null; location: string | null }) => ({ ...item, scheduleId: schedule.id })),
       ).returning();
       await tx.insert(auditLogsTable).values({
         actorUserId: actor.id, action: "create", entityType: "p5m_schedule",
@@ -147,7 +147,7 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
         scheduleId, supervisorUserId: actor.id, shift, lateReason: lateReason || null, notes,
       }).returning();
       const responseItems = await tx.insert(p5mSubmissionItemsTable).values(
-        normalized.map((item) => ({ ...item, submissionId: submission.id })),
+        normalized.map((item: { scheduleItemId: string; isCompliant: boolean; actualTitle: string | null; notes: string | null }) => ({ ...item, submissionId: submission.id })),
       ).returning();
       await tx.insert(auditLogsTable).values({
         actorUserId: actor.id, action: "submit", entityType: "p5m_submission",
