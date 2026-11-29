@@ -106,11 +106,10 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), 
 router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
-  if (actor.role === "worker") {
-    if (!actor.nik) {
-      res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
-      return;
-    }
+  // When an account is linked to a personnel NIK, the personnel master data
+  // is authoritative. This keeps the displayed questionnaire aligned with
+  // the category used by POST /ftw/submissions.
+  if (actor.nik) {
     const [member] = await db.select({ category: teamMembersTable.ftwCategory })
       .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
     if (!member) {
@@ -118,6 +117,9 @@ router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req
       return;
     }
     category = member.category;
+  } else if (actor.role === "worker") {
+    res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
+    return;
   }
   if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(category)) {
     res.status(400).json({ error: "Kategori kuesioner tidak valid" });
