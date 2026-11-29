@@ -271,9 +271,17 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   const answers = ids.length
     ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids))
     : [];
+  const questionIds = [...new Set(answers.map((answer) => answer.questionId))];
+  const questions = questionIds.length
+    ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText })
+        .from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds))
+    : [];
   res.json(submissions.map((submission) => ({
     ...submission,
-    answers: answers.filter((answer) => answer.submissionId === submission.id),
+    answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({
+      ...answer,
+      questionText: questions.find((question) => question.id === answer.questionId)?.questionText ?? "Pertanyaan",
+    })),
   })));
 });
 
