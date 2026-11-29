@@ -2192,6 +2192,7 @@ router.post(
 				{ name: "Departemen", aliases: ["Departemen", "Department"] },
 				{ name: "Jabatan", aliases: ["Jabatan", "Position"] },
 				{ name: "Role", aliases: ["Role"] },
+				{ name: "FTW Category", aliases: ["FTW Category", "Kategori FTW"] },
 				{ name: "Status", aliases: ["Status", "Status Kehadiran"] },
 			];
 
@@ -2218,6 +2219,7 @@ router.post(
 				department: string;
 				jabatan: string;
 				role: keyof typeof defaultTargets;
+				ftwCategory: "GENERAL" | "DRIVER" | "NON_DRIVER";
 				isOnLeave: boolean;
 				targets: {
 					targetTta: number;
@@ -2249,9 +2251,8 @@ router.post(
 				const department = getValue(row, ["Departemen", "Department"]);
 				const jabatan = getValue(row, ["Jabatan", "Position"]);
 
-				const role = getValue(row, [
-					"Role",
-				]).toUpperCase() as keyof typeof defaultTargets;
+				const role = getValue(row, ["Role"]).toUpperCase() as keyof typeof defaultTargets;
+				const ftwCategory = (getValue(row, ["FTW Category", "Kategori FTW"]).toUpperCase() || "GENERAL") as "GENERAL" | "DRIVER" | "NON_DRIVER";
 
 				const readTarget = (
 					header: string,
@@ -2376,6 +2377,15 @@ router.post(
 					return;
 				}
 
+				if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(ftwCategory)) {
+					errors.push({ row: excelRow, nik, reason: "Kategori FTW harus GENERAL, DRIVER, atau NON_DRIVER" });
+					return;
+				}
+				if (role === "TE" && ftwCategory === "GENERAL") {
+					errors.push({ row: excelRow, nik, reason: "Personel TE wajib memilih kategori DRIVER atau NON_DRIVER" });
+					return;
+				}
+
 				const invalidTarget = Object.entries(targets).find(
 					([, value]) => value === null,
 				);
@@ -2395,6 +2405,7 @@ router.post(
 					department,
 					jabatan,
 					role,
+					ftwCategory,
 					isOnLeave: status === "CUTI",
 					targets: targets as {
 						targetTta: number;
@@ -2433,6 +2444,7 @@ router.post(
 								department: employee.department,
 								jabatan: employee.jabatan,
 								isOnLeave: employee.isOnLeave,
+								ftwCategory: employee.ftwCategory,
 
 								// Konfigurasi Role
 								...roleFlags[employee.role],
@@ -2450,6 +2462,7 @@ router.post(
 							department: employee.department,
 							jabatan: employee.jabatan,
 							isOnLeave: employee.isOnLeave,
+							ftwCategory: employee.ftwCategory,
 
 							// Konfigurasi Role
 							...roleFlags[employee.role],
