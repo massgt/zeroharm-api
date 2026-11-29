@@ -449,7 +449,7 @@ router.get("/dashboard", async (req, res): Promise<void> => {
 		},
 	});
 
-	if (!isAdminRequest(req)) {
+	if (!(await isAdminRequest(req))) {
 		const viewerResponse = {
 			...response,
 			members: response.members

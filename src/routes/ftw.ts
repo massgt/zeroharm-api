@@ -7,8 +7,9 @@ import {
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
-const accessRoles = ["admin", "pjo", "supervisor", "hse", "te", "technician", "worker"] as const;
-const monitorRoles = ["admin", "pjo", "supervisor", "hse"] as const;
+const readRoles = ["admin", "pjo", "supervisor", "te"] as const;
+const submissionRoles = ["admin", "supervisor", "te"] as const;
+const monitorRoles = ["admin", "pjo", "supervisor"] as const;
 type AnswerInput = {
   questionId?: unknown;
   answerBoolean?: unknown;
@@ -18,13 +19,13 @@ type AnswerInput = {
 };
 
 
-router.get("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), async (_req, res): Promise<void> => {
+router.get("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
   const versions = await db.select().from(ftwQuestionnaireVersionsTable)
     .orderBy(desc(ftwQuestionnaireVersionsTable.createdAt)).limit(100);
   res.json(versions);
 });
 
-router.post("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), async (req, res): Promise<void> => {
+router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (req, res): Promise<void> => {
   const category = req.body?.category;
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   const description = typeof req.body?.description === "string" ? req.body.description.trim() : null;
@@ -103,13 +104,14 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), 
   res.status(201).json(result);
 });
 
-router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
-  // When an account is linked to a personnel NIK, the personnel master data
-  // is authoritative. This keeps the displayed questionnaire aligned with
-  // the category used by POST /ftw/submissions.
-  if (actor.nik) {
+  if (actor.role === "te") {
+    if (!actor.nik) {
+      res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
+      return;
+    }
     const [member] = await db.select({ category: teamMembersTable.ftwCategory })
       .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
     if (!member) {
@@ -117,9 +119,6 @@ router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req
       return;
     }
     category = member.category;
-  } else if (actor.role === "worker") {
-    res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
-    return;
   }
   if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(category)) {
     res.status(400).json({ error: "Kategori kuesioner tidak valid" });
@@ -149,7 +148,7 @@ router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req
   })) });
 });
 
-router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   if (!actor.nik) {
     res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
@@ -249,14 +248,14 @@ router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req,
   }
 });
 
-router.get("/ftw/history", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
-  if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
+  if (actor.role === "te" && requestedNik && requestedNik !== actor.nik) {
     res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" });
     return;
   }
-  if (actor.role !== "worker" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
+  if (actor.role !== "te" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
     res.status(403).json({ error: "Insufficient permissions" });
     return;
   }
@@ -272,9 +271,17 @@ router.get("/ftw/history", requireAccountRoles(...accessRoles), async (req, res)
   const answers = ids.length
     ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids))
     : [];
+  const questionIds = [...new Set(answers.map((answer) => answer.questionId))];
+  const questions = questionIds.length
+    ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText })
+        .from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds))
+    : [];
   res.json(submissions.map((submission) => ({
     ...submission,
-    answers: answers.filter((answer) => answer.submissionId === submission.id),
+    answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({
+      ...answer,
+      questionText: questions.find((question) => question.id === answer.questionId)?.questionText ?? "Pertanyaan",
+    })),
   })));
 });
 
