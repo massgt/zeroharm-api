@@ -127,8 +127,8 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
       notes: typeof item?.notes === "string" ? item.notes.trim() : null,
     };
   });
-  const ids = new Set(normalized.map((item) => item.scheduleItemId));
-  if (ids.size !== items.length || normalized.some((item) =>
+  const ids = new Set(normalized.map((item: { scheduleItemId: string }) => item.scheduleItemId));
+  if (ids.size !== items.length || normalized.some((item: { scheduleItemId: string; isCompliant: boolean; actualTitle: string | null }) =>
     !itemById.has(item.scheduleItemId) || typeof item.isCompliant !== "boolean" ||
     (!item.isCompliant && !item.actualTitle)
   )) {
