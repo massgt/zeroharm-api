@@ -123,6 +123,21 @@ router.patch("/members/:nik", async (req, res): Promise<void> => {
 	if (d.isOnLeave !== undefined) updateData.isOnLeave = d.isOnLeave;
 	if (d.isSapParticipant !== undefined)
 		updateData.isSapParticipant = d.isSapParticipant;
+
+	// Keep authentication role synchronized with the role flags managed by the UI.
+	if (d.isPjo !== undefined || d.isHse !== undefined || d.isSapParticipant !== undefined) {
+		const [current] = await db.select({
+			isPjo: teamMembersTable.isPjo,
+			isHse: teamMembersTable.isHse,
+			isSapParticipant: teamMembersTable.isSapParticipant,
+		}).from(teamMembersTable).where(eq(teamMembersTable.nik, params.data.nik)).limit(1);
+		if (current) {
+			const isPjo = d.isPjo ?? current.isPjo;
+			const isHse = d.isHse ?? current.isHse;
+			const isSapParticipant = d.isSapParticipant ?? current.isSapParticipant;
+			updateData.accessRole = isPjo ? "pjo" : isHse ? "hse" : isSapParticipant ? "supervisor" : "crew";
+		}
+	}
 	if (d.targetTta !== undefined) updateData.targetTta = d.targetTta;
 	if (d.targetHazard !== undefined) updateData.targetHazard = d.targetHazard;
 	if (d.targetInspeksi !== undefined)
