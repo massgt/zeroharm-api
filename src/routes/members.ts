@@ -130,12 +130,13 @@ router.patch("/members/:nik", async (req, res): Promise<void> => {
 			isPjo: teamMembersTable.isPjo,
 			isHse: teamMembersTable.isHse,
 			isSapParticipant: teamMembersTable.isSapParticipant,
+			accessRole: teamMembersTable.accessRole,
 		}).from(teamMembersTable).where(eq(teamMembersTable.nik, params.data.nik)).limit(1);
 		if (current) {
 			const isPjo = d.isPjo ?? current.isPjo;
 			const isHse = d.isHse ?? current.isHse;
 			const isSapParticipant = d.isSapParticipant ?? current.isSapParticipant;
-			updateData.accessRole = isPjo ? "pjo" : isHse ? "hse" : isSapParticipant ? "supervisor" : "crew";
+			updateData.accessRole = isPjo ? "pjo" : isHse ? "hse" : isSapParticipant ? "supervisor" : current.accessRole === "te" ? "te" : "crew";
 		}
 	}
 	if (d.targetTta !== undefined) updateData.targetTta = d.targetTta;
