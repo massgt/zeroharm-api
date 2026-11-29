@@ -19,13 +19,13 @@ export interface AccountSession {
   mustChangePassword: boolean;
 }
 
-export function roleFromMasterData(accessRole: string | null | undefined): AccountRole | null {
+export function roleFromMasterData(accessRole: string | null | undefined, isHse = false, isPjo = false): AccountRole | null {
   switch ((accessRole ?? "").trim().toLowerCase()) {
     case "hse": return "admin";
     case "pjo": return "pjo";
     case "supervisor": return "supervisor";
     case "te": return "te";
-    default: return null;
+    default: return isHse ? "admin" : isPjo ? "pjo" : null;
   }
 }
 
@@ -94,11 +94,13 @@ export async function getAccountSession(req: {
 
     const [member] = await db.select({
       accessRole: teamMembersTable.accessRole,
+      isHse: teamMembersTable.isHse,
+      isPjo: teamMembersTable.isPjo,
       isActive: teamMembersTable.isActive,
     }).from(teamMembersTable).where(eq(teamMembersTable.nik, account.nik)).limit(1);
     if (!member || !member.isActive) return null;
 
-    const role = roleFromMasterData(member.accessRole);
+    const role = roleFromMasterData(member.accessRole, member.isHse, member.isPjo);
     if (!role) return null;
 
     return {
