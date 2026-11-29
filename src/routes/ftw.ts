@@ -25,7 +25,7 @@ router.get("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (_
   res.json(versions);
 });
 
-router.post("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), async (req, res): Promise<void> => {
+router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (req, res): Promise<void> => {
   const category = req.body?.category;
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   const description = typeof req.body?.description === "string" ? req.body.description.trim() : null;
