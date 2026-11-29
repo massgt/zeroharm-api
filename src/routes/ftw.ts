@@ -107,15 +107,18 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
 router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
-  if (actor.role === "te") {
+  if (actor.role === "te" || actor.role === "admin") {
     if (!actor.nik) {
       res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
       return;
     }
-    const [member] = await db.select({ category: teamMembersTable.ftwCategory })
-      .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
-    if (!member) {
-      res.status(404).json({ error: "Data personel tidak ditemukan" });
+    const [member] = await db.select({
+      category: teamMembersTable.ftwCategory,
+      isActive: teamMembersTable.isActive,
+    }).from(teamMembersTable)
+      .where(eq(teamMembersTable.nik, actor.nik)).limit(1);
+    if (!member || !member.isActive) {
+      res.status(403).json({ error: "Data personel tidak aktif atau tidak ditemukan" });
       return;
     }
     category = member.category;
