@@ -3,20 +3,30 @@ import {
 } from "node:crypto";
 import type { RequestHandler, Response } from "express";
 import { and, eq } from "drizzle-orm";
-import { db, userAccountsTable } from "../db/index.js";
+import { db, teamMembersTable, userAccountsTable } from "../db/index.js";
 
 const COOKIE_NAME = "zh_session";
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const PASSWORD_KEY_LENGTH = 64;
 
-export type AccountRole =
-  | "admin" | "pjo" | "supervisor" | "hse" | "te" | "technician" | "worker";
+export type AccountRole = "admin" | "pjo" | "supervisor" | "te";
 
 export interface AccountSession {
   id: string;
   username: string;
   role: AccountRole;
-  nik: string | null;
+  nik: string;
+  mustChangePassword: boolean;
+}
+
+export function roleFromMasterData(accessRole: string | null | undefined): AccountRole | null {
+  switch ((accessRole ?? "").trim().toLowerCase()) {
+    case "hse": return "admin";
+    case "pjo": return "pjo";
+    case "supervisor": return "supervisor";
+    case "te": return "te";
+    default: return null;
+  }
 }
 
 function secret(): string {
@@ -76,19 +86,27 @@ export async function getAccountSession(req: {
     const [account] = await db.select({
       id: userAccountsTable.id,
       username: userAccountsTable.username,
-      role: userAccountsTable.role,
       nik: userAccountsTable.nik,
-    }).from(userAccountsTable).where(and(
-      eq(userAccountsTable.id, id),
-      eq(userAccountsTable.isActive, true),
-    )).limit(1);
+      mustChangePassword: userAccountsTable.mustChangePassword,
+      accountActive: userAccountsTable.isActive,
+    }).from(userAccountsTable).where(eq(userAccountsTable.id, id)).limit(1);
+    if (!account || !account.accountActive || !account.nik) return null;
 
-    if (!account) return null;
+    const [member] = await db.select({
+      accessRole: teamMembersTable.accessRole,
+      isActive: teamMembersTable.isActive,
+    }).from(teamMembersTable).where(eq(teamMembersTable.nik, account.nik)).limit(1);
+    if (!member || !member.isActive) return null;
+
+    const role = roleFromMasterData(member.accessRole);
+    if (!role) return null;
+
     return {
       id: account.id,
       username: account.username,
-      role: account.role as AccountRole,
       nik: account.nik,
+      role,
+      mustChangePassword: account.mustChangePassword,
     };
   } catch {
     return null;
@@ -100,6 +118,10 @@ export function requireAccountRoles(...allowedRoles: AccountRole[]): RequestHand
     void getAccountSession(req).then((session) => {
       if (!session) {
         res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+      if (session.mustChangePassword) {
+        res.status(403).json({ error: "Password change required", code: "PASSWORD_CHANGE_REQUIRED" });
         return;
       }
       if (allowedRoles.length > 0 && !allowedRoles.includes(session.role)) {
