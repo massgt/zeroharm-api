@@ -29,12 +29,13 @@ router.use((req, res, next) => {
 });
 
 router.get("/members", async (req, res): Promise<void> => {
-	if (!isAdminRequest(req)) {
+	if (!(await isAdminRequest(req))) {
 		const members = await db
 			.select({
 				name: teamMembersTable.name,
 				department: teamMembersTable.department,
 				jabatan: teamMembersTable.jabatan,
+				accessRole: teamMembersTable.accessRole,
 				isPjo: teamMembersTable.isPjo,
 				isHse: teamMembersTable.isHse,
 				isActive: teamMembersTable.isActive,
@@ -69,6 +70,7 @@ router.post("/members", async (req, res): Promise<void> => {
 				name: parsed.data.name,
 				department: parsed.data.department,
 				jabatan: parsed.data.jabatan,
+				accessRole: parsed.data.accessRole ?? null,
 				isSapParticipant: parsed.data.isSapParticipant,
 				isPjo: parsed.data.isPjo,
 				isHse: parsed.data.isHse,
@@ -112,6 +114,7 @@ router.patch("/members/:nik", async (req, res): Promise<void> => {
 	if (d.name !== undefined) updateData.name = d.name;
 	if (d.department !== undefined) updateData.department = d.department;
 	if (d.jabatan !== undefined) updateData.jabatan = d.jabatan;
+	if (d.accessRole !== undefined) updateData.accessRole = d.accessRole;
 	if (d.isPjo !== undefined) updateData.isPjo = d.isPjo;
 	if (d.isHse !== undefined) updateData.isHse = d.isHse;
 	if (d.isOnLeave !== undefined) updateData.isOnLeave = d.isOnLeave;
