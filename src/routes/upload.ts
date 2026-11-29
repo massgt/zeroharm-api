@@ -2124,21 +2124,25 @@ router.post(
 
 			const roleFlags = {
 				PJO: {
+					accessRole: "pjo",
 					isPjo: true,
 					isHse: false,
 					isSapParticipant: true,
 				},
 				HSE: {
+					accessRole: "hse",
 					isPjo: false,
 					isHse: true,
 					isSapParticipant: true,
 				},
 				PENGAWAS: {
+					accessRole: "supervisor",
 					isPjo: false,
 					isHse: false,
 					isSapParticipant: true,
 				},
 				CREW: {
+					accessRole: "crew",
 					isPjo: false,
 					isHse: false,
 					isSapParticipant: false,
