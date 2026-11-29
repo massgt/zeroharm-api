@@ -1,15 +1,16 @@
 import express from "express";
+import router from "./routes/index.js";
 
 const app = express();
 
 app.get("/api/healthz", (_req, res) => {
 	res.status(200).json({
 		status: "ok",
-		diagnostic: "minimal-selected-app-entrypoint",
-		vercel: Boolean(process.env.VERCEL),
-		databaseConfigured: Boolean(process.env.DATABASE_URL),
+		diagnostic: "router-import-isolation",
 	});
 });
+
+app.use("/api", router);
 
 app.get("/", (_req, res) => {
 	res.status(200).json({ status: "ok", service: "zeroharm-api-diagnostic" });
