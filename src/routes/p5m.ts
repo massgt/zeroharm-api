@@ -7,9 +7,9 @@ import {
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
-const monitoringRoles = ["admin", "pjo", "supervisor", "hse"] as const;
-const scheduleManagerRoles = ["admin", "pjo", "hse"] as const;
-const reportingRoles = ["supervisor", "hse"] as const;
+const monitoringRoles = ["admin", "pjo", "supervisor"] as const;
+const scheduleManagerRoles = ["admin"] as const;
+const reportingRoles = ["admin", "supervisor"] as const;
 
 router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
   const from = typeof req.query.from === "string" ? req.query.from : undefined;
