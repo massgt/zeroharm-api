@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable,
@@ -41,9 +41,16 @@ router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async 
   const submissionIds = submissions.map((item) => item.id);
   const results = submissionIds.length
     ? await db.select().from(p5mSubmissionItemsTable)
-        .where(eq(p5mSubmissionItemsTable.submissionId, submissionIds[0]))
+        .where(inArray(p5mSubmissionItemsTable.submissionId, submissionIds))
     : [];
-  res.json({ ...schedule, items, submissions, firstSubmissionItems: results });
+  res.json({
+    ...schedule,
+    items,
+    submissions: submissions.map((submission) => ({
+      ...submission,
+      items: results.filter((item) => item.submissionId === submission.id),
+    })),
+  });
 });
 
 router.post("/p5m/schedules", requireAccountRoles(...scheduleManagerRoles), async (req, res): Promise<void> => {
