@@ -39,6 +39,10 @@ router.post("/auth/login", async (req, res): Promise<void> => {
   if (!member || !member.isActive || !role) {
     res.status(401).json({ error: "NIK tidak terdaftar atau role belum ditetapkan di Master Data" }); return;
   }
+  const [usernameCollision] = await db.select({ id: userAccountsTable.id, nik: userAccountsTable.nik }).from(userAccountsTable).where(eq(userAccountsTable.username, nik)).limit(1);
+  if (usernameCollision && usernameCollision.nik !== nik) {
+    res.status(409).json({ error: "NIK berbenturan dengan username akun lama. Hubungi administrator." }); return;
+  }
   const matches = await db.select().from(userAccountsTable).where(eq(userAccountsTable.nik, nik)).limit(2);
   if (matches.length > 1) {
     res.status(409).json({ error: "Terdapat lebih dari satu akun untuk NIK ini. Hubungi administrator." }); return;
