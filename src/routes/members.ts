@@ -29,7 +29,7 @@ router.use((req, res, next) => {
 });
 
 router.get("/members", async (req, res): Promise<void> => {
-	if (!isAdminRequest(req)) {
+	if (!(await isAdminRequest(req))) {
 		const members = await db
 			.select({
 				name: teamMembersTable.name,
