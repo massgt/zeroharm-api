@@ -6,7 +6,6 @@ import {
 import {
   clearAccountSessionCookie, getAccountSession, hashAccountPassword, roleFromMasterData,
   requireAccountRoles, setAccountSessionCookie, verifyAccountPassword,
-  type AccountSession,
 } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
