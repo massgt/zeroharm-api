@@ -1,25 +1,36 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import fs from "node:fs/promises";
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
 const BUCKET_NAME = "excel-uploads";
+let supabase: SupabaseClient | undefined;
 
-if (!supabaseUrl) {
-	throw new Error("SUPABASE_URL is not configured");
+function getSupabaseClient(): SupabaseClient {
+	if (supabase) return supabase;
+
+	const supabaseUrl = process.env.SUPABASE_URL;
+	const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+	if (!supabaseUrl) {
+		throw new Error(
+			"Supabase Storage is not configured: SUPABASE_URL is missing.",
+		);
+	}
+
+	if (!supabaseServiceRoleKey) {
+		throw new Error(
+			"Supabase Storage is not configured: SUPABASE_SERVICE_ROLE_KEY is missing.",
+		);
+	}
+
+	supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
+		auth: {
+			autoRefreshToken: false,
+			persistSession: false,
+		},
+	});
+
+	return supabase;
 }
-
-if (!supabaseServiceRoleKey) {
-	throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured");
-}
-
-const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
-	auth: {
-		autoRefreshToken: false,
-		persistSession: false,
-	},
-});
 
 export async function uploadExcelChunk(params: {
 	path: string;
@@ -28,7 +39,7 @@ export async function uploadExcelChunk(params: {
 }) {
 	const { path, buffer, contentType } = params;
 
-	const { error } = await supabase.storage
+	const { error } = await getSupabaseClient().storage
 		.from(BUCKET_NAME)
 		.upload(path, buffer, {
 			contentType:
@@ -43,17 +54,13 @@ export async function uploadExcelChunk(params: {
 		);
 	}
 
-	return {
-		path,
-	};
+	return { path };
 }
 
 export async function createExcelChunkUploadUrl(path: string) {
-	const { data, error } = await supabase.storage
+	const { data, error } = await getSupabaseClient().storage
 		.from(BUCKET_NAME)
-		.createSignedUploadUrl(path, {
-			upsert: false,
-		});
+		.createSignedUploadUrl(path, { upsert: false });
 
 	if (error) {
 		throw new Error(
@@ -65,7 +72,7 @@ export async function createExcelChunkUploadUrl(path: string) {
 }
 
 export async function downloadExcelChunk(path: string): Promise<Buffer> {
-	const { data, error } = await supabase.storage
+	const { data, error } = await getSupabaseClient().storage
 		.from(BUCKET_NAME)
 		.download(path);
 
@@ -84,7 +91,6 @@ export async function appendExcelChunkToFile(params: {
 	truncate?: boolean;
 }) {
 	const { path, outputPath, truncate = false } = params;
-
 	const buffer = await downloadExcelChunk(path);
 
 	if (truncate) {
@@ -98,7 +104,7 @@ export async function appendExcelChunkToFile(params: {
 export async function deleteExcelChunks(paths: string[]) {
 	if (paths.length === 0) return;
 
-	const storage = supabase.storage.from(BUCKET_NAME);
+	const storage = getSupabaseClient().storage.from(BUCKET_NAME);
 
 	for (let attempt = 1; attempt <= 3; attempt++) {
 		const { error } = await storage.remove(paths);
@@ -136,16 +142,12 @@ export async function deleteExcelChunks(paths: string[]) {
 				continue;
 			}
 
-			const stillExists = data.some((file) => file.name === filename);
-
-			if (stillExists) {
+			if (data.some((file) => file.name === filename)) {
 				remainingPaths.push(path);
 			}
 		}
 
-		if (remainingPaths.length === 0) {
-			return;
-		}
+		if (remainingPaths.length === 0) return;
 
 		paths = remainingPaths;
 
