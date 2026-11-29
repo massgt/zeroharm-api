@@ -1,7 +1,7 @@
 import {
   createHmac, randomBytes, scryptSync, timingSafeEqual,
 } from "node:crypto";
-import type { RequestHandler } from "express";
+import type { RequestHandler, Response } from "express";
 import { and, eq } from "drizzle-orm";
 import { db, userAccountsTable } from "../db/index.js";
 
@@ -115,9 +115,7 @@ export function requireAccountRoles(...allowedRoles: AccountRole[]): RequestHand
   };
 }
 
-export function setAccountSessionCookie(res: {
-  cookie: (name: string, value: string, options: Record<string, unknown>) => unknown;
-}, userId: string): void {
+export function setAccountSessionCookie(res: Response, userId: string): void {
   res.cookie(COOKIE_NAME, createAccountSessionToken(userId), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -127,9 +125,7 @@ export function setAccountSessionCookie(res: {
   });
 }
 
-export function clearAccountSessionCookie(res: {
-  clearCookie: (name: string, options: Record<string, unknown>) => unknown;
-}): void {
+export function clearAccountSessionCookie(res: Response): void {
   res.clearCookie(COOKIE_NAME, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
