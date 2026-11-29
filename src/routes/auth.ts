@@ -28,9 +28,7 @@ export const requireAdmin: RequestHandler = (req, res, next) => {
 };
 
 // Password-only legacy administrator login is intentionally retired.
-router.post("/auth/login", (_req, res): void => {
-  res.status(410).json({ error: "Login lama dinonaktifkan. Silakan login menggunakan NIK." });
-});
+
 
 router.post("/auth/logout", (_req, res): void => {
   clearAccountSessionCookie(res);
