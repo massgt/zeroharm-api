@@ -2147,6 +2147,12 @@ router.post(
 					isHse: false,
 					isSapParticipant: false,
 				},
+				TE: {
+					accessRole: "te",
+					isPjo: false,
+					isHse: false,
+					isSapParticipant: false,
+				},
 			} as const;
 
 			const normalizeHeader = (value: string) =>
@@ -2346,11 +2352,11 @@ router.post(
 					});
 					return;
 				}
-				if (!["PJO", "HSE", "PENGAWAS", "CREW"].includes(role)) {
+				if (!["PJO", "HSE", "PENGAWAS", "CREW", "TE"].includes(role)) {
 					errors.push({
 						row: excelRow,
 						nik,
-						reason: "Role wajib diisi dengan PJO, HSE, PENGAWAS, atau CREW",
+						reason: "Role wajib diisi dengan PJO, HSE, PENGAWAS, CREW, atau TE",
 					});
 					return;
 				}
