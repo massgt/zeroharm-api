@@ -63,14 +63,17 @@ router.post("/members", async (req, res): Promise<void> => {
 
 	const [member] = await db
 		.insert(teamMembersTable)
-		.values(parsed.data)
+		.values({
+			...parsed.data,
+			accessRole: parsed.data.isPjo ? "pjo" : parsed.data.isHse ? "hse" : parsed.data.isSapParticipant ? "supervisor" : "crew",
+		})
 		.onConflictDoUpdate({
 			target: teamMembersTable.nik,
 			set: {
 				name: parsed.data.name,
 				department: parsed.data.department,
 				jabatan: parsed.data.jabatan,
-				accessRole: parsed.data.accessRole ?? null,
+				accessRole: parsed.data.isPjo ? "pjo" : parsed.data.isHse ? "hse" : parsed.data.isSapParticipant ? "supervisor" : "crew",
 				isSapParticipant: parsed.data.isSapParticipant,
 				isPjo: parsed.data.isPjo,
 				isHse: parsed.data.isHse,
