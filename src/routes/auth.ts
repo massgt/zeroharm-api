@@ -17,7 +17,14 @@ function originAllowed(origin: string | undefined): boolean {
 		.split(",")
 		.map((value) => value.trim())
 		.filter(Boolean);
-	return allowed.includes(origin);
+
+	const isDashboardPreviewOrigin =
+		process.env.VERCEL_ENV === "preview" &&
+		/^https:\/\/zeroharm-dashboard(?:-[a-z0-9-]+)?-sigit-wijayas-projects\.vercel\.app$/.test(
+			origin,
+		);
+
+	return allowed.includes(origin) || isDashboardPreviewOrigin;
 }
 
 function getSecret(): string {
