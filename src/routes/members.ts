@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db, teamMembersTable } from "../db/index.js";
 import {
 	ListMembersResponse,
@@ -73,7 +73,7 @@ router.post("/members", async (req, res): Promise<void> => {
 				name: parsed.data.name,
 				department: parsed.data.department,
 				jabatan: parsed.data.jabatan,
-				accessRole: parsed.data.isPjo ? "pjo" : parsed.data.isHse ? "hse" : parsed.data.isSapParticipant ? "supervisor" : "crew",
+				accessRole: sql`case when ${teamMembersTable.accessRole} = 'te' and not ${parsed.data.isPjo} and not ${parsed.data.isHse} and not ${parsed.data.isSapParticipant} then 'te' else ${parsed.data.isPjo ? "pjo" : parsed.data.isHse ? "hse" : parsed.data.isSapParticipant ? "supervisor" : "crew"} end`,
 				isSapParticipant: parsed.data.isSapParticipant,
 				isPjo: parsed.data.isPjo,
 				isHse: parsed.data.isHse,
