@@ -11,6 +11,13 @@ import {
 const router: IRouter = Router();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 router.post("/auth/login", async (req, res): Promise<void> => {
+  const origin = req.get("origin");
+  const allowedOrigins = (process.env.FRONTEND_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean);
+  const allowedPreview = process.env.VERCEL_ENV === "preview" && !!origin &&
+    origin.startsWith("https://zeroharm-dashboard-") && origin.endsWith("-sigit-wijayas-projects.vercel.app");
+  if (origin && !allowedOrigins.includes(origin) && !allowedPreview) {
+    res.status(403).json({ error: "Request origin is not allowed" }); return;
+  }
   const key = req.ip || req.socket.remoteAddress || "unknown";
   const now = Date.now();
   const attempts = loginAttempts.get(key);
