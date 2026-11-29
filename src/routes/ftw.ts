@@ -8,7 +8,7 @@ import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js
 
 const router: IRouter = Router();
 const readRoles = ["admin", "pjo", "supervisor", "te"] as const;
-const submissionRoles = ["admin", "supervisor", "te"] as const;
+const submissionRoles = ["admin", "te"] as const;
 const monitorRoles = ["admin", "pjo", "supervisor"] as const;
 type AnswerInput = {
   questionId?: unknown;
