@@ -691,6 +691,12 @@ router.get("/dashboard", async (req, res): Promise<void> => {
 				and(
 					eq(attendanceRecordsTable.year, year),
 					eq(attendanceRecordsTable.month, month),
+					inArray(attendanceRecordsTable.eventType, [
+						"Sosialisasi IBPR",
+						"Sosialisasi Golden Rules",
+						"P5M, Sosialisasi IBPR, dan Sosialisasi Golden Rules",
+						"Safety Talk, Sosialisasi IBPR, dan Sosialisasi Golden Rules",
+					]),
 				),
 			)
 			.orderBy(attendanceRecordsTable.eventDate);
