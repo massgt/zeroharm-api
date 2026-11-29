@@ -2120,6 +2120,21 @@ router.post(
 					targetOpkFatigue: 0,
 					targetOpkLototo: 0,
 				},
+				TE: {
+					targetTta: 0,
+					targetHazard: 0,
+					targetInspeksi: 0,
+					targetObservasi: 0,
+					targetOpkKeberadaanPengawas: 0,
+					targetOpkFungsiPengawas: 0,
+					targetOpkPencahayaan: 0,
+					targetOpkP2h: 0,
+					targetOpkSeatbelt: 0,
+					targetOpkSimper: 0,
+					targetOpkRoster: 0,
+					targetOpkFatigue: 0,
+					targetOpkLototo: 0,
+				},
 			} as const;
 
 			const roleFlags = {
