@@ -1,0 +1,192 @@
+import { Router, type IRouter } from "express";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import {
+  db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
+  ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
+} from "../db/index.js";
+import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
+
+const router: IRouter = Router();
+const accessRoles = ["admin", "pjo", "supervisor", "hse", "te", "technician", "worker"] as const;
+const monitorRoles = ["admin", "pjo", "supervisor", "hse"] as const;
+type AnswerInput = {
+  questionId?: unknown;
+  answerBoolean?: unknown;
+  answerText?: unknown;
+  answerNumber?: unknown;
+  selectedOptionIds?: unknown;
+};
+
+router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  let category = typeof req.query.category === "string" ? req.query.category : "";
+  if (actor.role === "worker") {
+    if (!actor.nik) {
+      res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
+      return;
+    }
+    const [member] = await db.select({ category: teamMembersTable.ftwCategory })
+      .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
+    if (!member) {
+      res.status(404).json({ error: "Data personel tidak ditemukan" });
+      return;
+    }
+    category = member.category;
+  }
+  if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(category)) {
+    res.status(400).json({ error: "Kategori kuesioner tidak valid" });
+    return;
+  }
+  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
+    .where(and(
+      eq(ftwQuestionnaireVersionsTable.category, category),
+      eq(ftwQuestionnaireVersionsTable.isActive, true),
+    )).limit(1);
+  if (!version) {
+    res.status(404).json({ error: "Kuesioner aktif belum tersedia" });
+    return;
+  }
+  const questions = await db.select().from(ftwQuestionsTable)
+    .where(eq(ftwQuestionsTable.versionId, version.id))
+    .orderBy(asc(ftwQuestionsTable.sequenceNo));
+  const questionIds = questions.map((question) => question.id);
+  const options = questionIds.length
+    ? await db.select().from(ftwQuestionOptionsTable)
+        .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
+        .orderBy(asc(ftwQuestionOptionsTable.sequenceNo))
+    : [];
+  res.json({ ...version, questions: questions.map((question) => ({
+    ...question,
+    options: options.filter((option) => option.questionId === question.id),
+  })) });
+});
+
+router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  if (!actor.nik) {
+    res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
+    return;
+  }
+  const eventDate = typeof req.body?.eventDate === "string" ? req.body.eventDate : "";
+  const shift = req.body?.shift;
+  const answers = Array.isArray(req.body?.answers) ? req.body.answers as AnswerInput[] : [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !["DAY", "NIGHT"].includes(shift) || answers.length === 0 || answers.length > 100) {
+    res.status(400).json({ error: "Tanggal, shift, atau jawaban FTW tidak valid" });
+    return;
+  }
+  const [member] = await db.select({
+    nik: teamMembersTable.nik, category: teamMembersTable.ftwCategory,
+    isActive: teamMembersTable.isActive,
+  }).from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
+  if (!member || !member.isActive) {
+    res.status(403).json({ error: "Personel tidak aktif atau tidak ditemukan" });
+    return;
+  }
+  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
+    .where(and(
+      eq(ftwQuestionnaireVersionsTable.category, member.category),
+      eq(ftwQuestionnaireVersionsTable.isActive, true),
+    )).limit(1);
+  if (!version) {
+    res.status(404).json({ error: "Kuesioner FTW aktif belum tersedia untuk kategori personel" });
+    return;
+  }
+  const questions = await db.select().from(ftwQuestionsTable)
+    .where(eq(ftwQuestionsTable.versionId, version.id));
+  const byQuestion = new Map(answers.map((answer) => [String(answer.questionId ?? ""), answer]));
+  if (byQuestion.size !== answers.length || questions.some((question) =>
+    question.isRequired && !byQuestion.has(question.id)
+  )) {
+    res.status(400).json({ error: "Setiap pertanyaan wajib harus dijawab satu kali" });
+    return;
+  }
+  const questionIds = questions.map((question) => question.id);
+  const options = questionIds.length
+    ? await db.select().from(ftwQuestionOptionsTable)
+        .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
+    : [];
+  const normalized = [];
+  for (const question of questions) {
+    const answer = byQuestion.get(question.id);
+    if (!answer) continue;
+    const selected = Array.isArray(answer.selectedOptionIds)
+      ? answer.selectedOptionIds.filter((id): id is string => typeof id === "string")
+      : [];
+    if (question.answerType === "BOOLEAN" && typeof answer.answerBoolean !== "boolean") {
+      res.status(400).json({ error: "Jawaban boolean tidak valid" }); return;
+    }
+    if (question.answerType === "TEXT" && typeof answer.answerText !== "string") {
+      res.status(400).json({ error: "Jawaban teks tidak valid" }); return;
+    }
+    if (question.answerType === "NUMBER" && (typeof answer.answerNumber !== "number" || !Number.isFinite(answer.answerNumber))) {
+      res.status(400).json({ error: "Jawaban angka tidak valid" }); return;
+    }
+    if (question.answerType === "SINGLE_CHOICE" && selected.length !== 1) {
+      res.status(400).json({ error: "Pilih satu jawaban untuk pertanyaan ini" }); return;
+    }
+    if (question.answerType === "MULTIPLE_CHOICE" && selected.length === 0) {
+      res.status(400).json({ error: "Pilih minimal satu jawaban untuk pertanyaan ini" }); return;
+    }
+    const validOptionIds = new Set(options.filter((option) => option.questionId === question.id).map((option) => option.id));
+    if (selected.some((id) => !validOptionIds.has(id))) {
+      res.status(400).json({ error: "Pilihan jawaban tidak sesuai dengan pertanyaan" }); return;
+    }
+    normalized.push({
+      questionId: question.id,
+      answerBoolean: typeof answer.answerBoolean === "boolean" ? answer.answerBoolean : null,
+      answerText: typeof answer.answerText === "string" ? answer.answerText.trim() : null,
+      answerNumber: typeof answer.answerNumber === "number" ? String(answer.answerNumber) : null,
+      selectedOptionIds: selected,
+    });
+  }
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [submission] = await tx.insert(ftwSubmissionsTable).values({
+        userId: actor.id, nik: member.nik, eventDate, shift,
+        category: member.category, questionnaireVersionId: version.id,
+      }).returning();
+      const insertedAnswers = await tx.insert(ftwAnswersTable).values(
+        normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
+      ).returning();
+      await tx.insert(auditLogsTable).values({
+        actorUserId: actor.id, action: "submit", entityType: "ftw_submission",
+        entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: member.category, answerCount: insertedAnswers.length },
+      });
+      return { ...submission, answers: insertedAnswers };
+    });
+    res.status(201).json(result);
+  } catch (error) {
+    req.log?.error({ err: error }, "FTW submission failed");
+    res.status(409).json({ error: "FTW untuk NIK, tanggal, dan shift ini sudah pernah dikirim atau data tidak valid" });
+  }
+});
+
+router.get("/ftw/history", requireAccountRoles(...accessRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
+    res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" });
+    return;
+  }
+  if (actor.role !== "worker" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
+    res.status(403).json({ error: "Insufficient permissions" });
+    return;
+  }
+  const filters = actor.role === "worker"
+    ? [eq(ftwSubmissionsTable.userId, actor.id)]
+    : requestedNik ? [eq(ftwSubmissionsTable.nik, requestedNik)] : [];
+  const submissions = await db.select().from(ftwSubmissionsTable)
+    .where(filters.length ? and(...filters) : undefined)
+    .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt))
+    .limit(200);
+  const ids = submissions.map((submission) => submission.id);
+  const answers = ids.length
+    ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids))
+    : [];
+  res.json(submissions.map((submission) => ({
+    ...submission,
+    answers: answers.filter((answer) => answer.submissionId === submission.id),
+  })));
+});
+
+export default router;
