@@ -52,7 +52,7 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin", "hse"), 
       })),
     };
   });
-  if (normalized.some((question) => !question.questionText ||
+  if (normalized.some((question: { questionText: string; answerType: string; options: Array<{ optionLabel: string; optionValue: string }> }) => !question.questionText ||
       !allowedTypes.includes(question.answerType) ||
       (["SINGLE_CHOICE", "MULTIPLE_CHOICE"].includes(question.answerType) &&
         (question.options.length < 2 || question.options.some((option: any) => !option.optionLabel || !option.optionValue)))
