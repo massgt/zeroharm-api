@@ -7,11 +7,13 @@ import safetyCampaignsRouter from "./safety-campaigns.js";
 import sosialisasiRouter from "./sosialisasi.js";
 import safetyTalkRouter from "./safety-talk.js";
 import authRouter from "./auth.js";
+import accountAccountsRouter from "./account-accounts.js";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
+router.use(accountAccountsRouter);
 router.use(membersRouter);
 router.use(uploadRouter);
 router.use(dashboardRouter);
