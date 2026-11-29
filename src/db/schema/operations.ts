@@ -1,7 +1,8 @@
 import {
   pgTable, uuid, text, boolean, integer, date, timestamp, jsonb,
-  numeric, bigserial, index, unique, check, sql,
+  numeric, bigserial, index, unique, check,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { teamMembersTable } from "./team-members.js";
 
 export const userAccountsTable = pgTable("user_accounts", {
