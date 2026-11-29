@@ -258,9 +258,10 @@ router.get("/ftw/history", requireAccountRoles(...accessRoles), async (req, res)
     res.status(403).json({ error: "Insufficient permissions" });
     return;
   }
-  const filters = actor.role === "worker"
-    ? [eq(ftwSubmissionsTable.userId, actor.id)]
-    : requestedNik ? [eq(ftwSubmissionsTable.nik, requestedNik)] : [];
+  const canMonitorAll = monitorRoles.includes(actor.role as typeof monitorRoles[number]);
+  const filters = canMonitorAll
+    ? (requestedNik ? [eq(ftwSubmissionsTable.nik, requestedNik)] : [])
+    : [eq(ftwSubmissionsTable.userId, actor.id)];
   const submissions = await db.select().from(ftwSubmissionsTable)
     .where(filters.length ? and(...filters) : undefined)
     .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt))
