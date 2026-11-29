@@ -181,9 +181,12 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
   const questions = await db.select().from(ftwQuestionsTable)
     .where(eq(ftwQuestionsTable.versionId, version.id));
   const byQuestion = new Map(answers.map((answer: AnswerInput) => [String(answer.questionId ?? ""), answer]));
-  if (byQuestion.size !== answers.length || questions.some((question: typeof ftwQuestionsTable.$inferSelect) =>
-    question.isRequired && !byQuestion.has(question.id)
-  )) {
+  const validQuestionIds = new Set(questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id));
+  if (byQuestion.size !== answers.length ||
+      [...byQuestion.keys()].some((questionId) => !validQuestionIds.has(questionId)) ||
+      questions.some((question: typeof ftwQuestionsTable.$inferSelect) =>
+        question.isRequired && !byQuestion.has(question.id)
+      )) {
     res.status(400).json({ error: "Setiap pertanyaan wajib harus dijawab satu kali" });
     return;
   }
