@@ -1,18 +1,28 @@
-import express from "express";
+import "dotenv/config";
+import app from "./app.js";
+import { logger } from "./lib/logger.js";
 
-const app = express();
+if (!process.env.VERCEL) {
+	const rawPort = process.env.PORT;
 
-app.get("/api/healthz", (_req, res) => {
-	res.status(200).json({
-		status: "ok",
-		diagnostic: "minimal-express-entrypoint",
-		vercel: Boolean(process.env.VERCEL),
-		databaseConfigured: Boolean(process.env.DATABASE_URL),
+	if (!rawPort) {
+		throw new Error("PORT environment variable is required but was not provided.");
+	}
+
+	const port = Number(rawPort);
+
+	if (!Number.isInteger(port) || port <= 0) {
+		throw new Error(`Invalid PORT value: "${rawPort}"`);
+	}
+
+	app.listen(port, (err) => {
+		if (err) {
+			logger.error({ err }, "Error listening on port");
+			process.exit(1);
+		}
+
+		logger.info({ port }, "Server listening");
 	});
-});
-
-app.get("/", (_req, res) => {
-	res.status(200).json({ status: "ok", service: "zeroharm-api-diagnostic" });
-});
+}
 
 export default app;
