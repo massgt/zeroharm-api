@@ -135,15 +135,15 @@ router.get("/ftw/questionnaire", requireAccountRoles(...accessRoles), async (req
   const questions = await db.select().from(ftwQuestionsTable)
     .where(eq(ftwQuestionsTable.versionId, version.id))
     .orderBy(asc(ftwQuestionsTable.sequenceNo));
-  const questionIds = questions.map((question) => question.id);
+  const questionIds = questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id);
   const options = questionIds.length
     ? await db.select().from(ftwQuestionOptionsTable)
         .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
         .orderBy(asc(ftwQuestionOptionsTable.sequenceNo))
     : [];
-  res.json({ ...version, questions: questions.map((question) => ({
+  res.json({ ...version, questions: questions.map((question: typeof ftwQuestionsTable.$inferSelect) => ({
     ...question,
-    options: options.filter((option) => option.questionId === question.id),
+    options: options.filter((option: typeof ftwQuestionOptionsTable.$inferSelect) => option.questionId === question.id),
   })) });
 });
 
@@ -179,8 +179,8 @@ router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req,
   }
   const questions = await db.select().from(ftwQuestionsTable)
     .where(eq(ftwQuestionsTable.versionId, version.id));
-  const byQuestion = new Map(answers.map((answer) => [String(answer.questionId ?? ""), answer]));
-  if (byQuestion.size !== answers.length || questions.some((question) =>
+  const byQuestion = new Map(answers.map((answer: AnswerInput) => [String(answer.questionId ?? ""), answer]));
+  if (byQuestion.size !== answers.length || questions.some((question: typeof ftwQuestionsTable.$inferSelect) =>
     question.isRequired && !byQuestion.has(question.id)
   )) {
     res.status(400).json({ error: "Setiap pertanyaan wajib harus dijawab satu kali" });
@@ -191,7 +191,7 @@ router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req,
     ? await db.select().from(ftwQuestionOptionsTable)
         .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
     : [];
-  const normalized = [];
+  const normalized: Array<{ questionId: string; answerBoolean: boolean | null; answerText: string | null; answerNumber: string | null; selectedOptionIds: string[] }> = [];
   for (const question of questions) {
     const answer = byQuestion.get(question.id);
     if (!answer) continue;
@@ -232,7 +232,7 @@ router.post("/ftw/submissions", requireAccountRoles(...accessRoles), async (req,
         category: member.category, questionnaireVersionId: version.id,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
-        normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
+        normalized.map((answer: { questionId: string; answerBoolean: boolean | null; answerText: string | null; answerNumber: string | null; selectedOptionIds: string[] }) => ({ ...answer, submissionId: submission.id })),
       ).returning();
       await tx.insert(auditLogsTable).values({
         actorUserId: actor.id, action: "submit", entityType: "ftw_submission",
