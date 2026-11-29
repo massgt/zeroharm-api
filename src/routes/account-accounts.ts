@@ -4,12 +4,76 @@ import {
   db, userAccountsTable, auditLogsTable, teamMembersTable,
 } from "../db/index.js";
 import {
-  clearAccountSessionCookie, getAccountSession, hashAccountPassword,
+  clearAccountSessionCookie, getAccountSession, hashAccountPassword, roleFromMasterData,
   requireAccountRoles, setAccountSessionCookie, verifyAccountPassword,
   type AccountRole, type AccountSession,
 } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
+router.post("/auth/login", async (req, res): Promise<void> => {
+  const nik = typeof req.body?.nik === "string" ? req.body.nik.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!nik || !password || nik.length > 64) {
+    res.status(400).json({ error: "NIK and password are required" }); return;
+  }
+  const [member] = await db.select({
+    nik: teamMembersTable.nik, accessRole: teamMembersTable.accessRole, isActive: teamMembersTable.isActive,
+  }).from(teamMembersTable).where(eq(teamMembersTable.nik, nik)).limit(1);
+  const role = member && member.isActive ? roleFromMasterData(member.accessRole) : null;
+  if (!member || !member.isActive || !role) {
+    res.status(401).json({ error: "NIK tidak terdaftar atau role belum ditetapkan di Master Data" }); return;
+  }
+  const matches = await db.select().from(userAccountsTable).where(eq(userAccountsTable.nik, nik)).limit(2);
+  if (matches.length > 1) {
+    res.status(409).json({ error: "Terdapat lebih dari satu akun untuk NIK ini. Hubungi administrator." }); return;
+  }
+  let account = matches[0];
+  if (!account) {
+    if (password !== nik) { res.status(401).json({ error: "Username atau password salah" }); return; }
+    const [created] = await db.insert(userAccountsTable).values({
+      username: nik, nik, role, passwordHash: hashAccountPassword(nik), mustChangePassword: true,
+    }).returning();
+    account = created;
+  } else {
+    if (!account.isActive || !verifyAccountPassword(password, account.passwordHash)) {
+      res.status(401).json({ error: "Username atau password salah" }); return;
+    }
+    await db.update(userAccountsTable).set({ role, lastLoginAt: new Date(), updatedAt: new Date() })
+      .where(eq(userAccountsTable.id, account.id));
+    account = { ...account, role };
+  }
+  await db.insert(auditLogsTable).values({
+    actorUserId: account.id, action: "login", entityType: "user_account",
+    entityId: account.id, details: { nik, role },
+  });
+  setAccountSessionCookie(res, account.id);
+  res.json({ authenticated: true, account: {
+    id: account.id, username: account.username, nik, role, mustChangePassword: account.mustChangePassword,
+  }});
+});
+
+router.post("/auth/change-password", async (req, res): Promise<void> => {
+  const session = await getAccountSession(req);
+  if (!session) { res.status(401).json({ error: "Authentication required" }); return; }
+  const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+  const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+  if (newPassword.length < 12 || newPassword.length > 200 || newPassword === session.nik) {
+    res.status(400).json({ error: "Password baru minimal 12 karakter dan tidak boleh sama dengan NIK" }); return;
+  }
+  const [account] = await db.select().from(userAccountsTable).where(eq(userAccountsTable.id, session.id)).limit(1);
+  if (!account || !verifyAccountPassword(currentPassword, account.passwordHash)) {
+    res.status(401).json({ error: "Password saat ini tidak sesuai" }); return;
+  }
+  await db.update(userAccountsTable).set({
+    passwordHash: hashAccountPassword(newPassword), mustChangePassword: false, updatedAt: new Date(),
+  }).where(eq(userAccountsTable.id, session.id));
+  await db.insert(auditLogsTable).values({
+    actorUserId: session.id, action: "change_password", entityType: "user_account",
+    entityId: session.id, details: { forced: session.mustChangePassword },
+  });
+  res.json({ updated: true, mustChangePassword: false });
+});
+
 const validRoles: AccountRole[] = ["admin", "pjo", "supervisor", "hse", "te", "technician", "worker"];
 
 router.post("/auth/accounts/bootstrap", async (req, res): Promise<void> => {
@@ -48,29 +112,8 @@ router.post("/auth/accounts/bootstrap", async (req, res): Promise<void> => {
   res.status(201).json({ account });
 });
 
-router.post("/auth/accounts/login", async (req, res): Promise<void> => {
-  const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
-  const password = typeof req.body?.password === "string" ? req.body.password : "";
-  if (!username || !password) {
-    res.status(400).json({ error: "Username and password are required" });
-    return;
-  }
-  const [account] = await db.select().from(userAccountsTable)
-    .where(eq(userAccountsTable.username, username)).limit(1);
-  if (!account || !account.isActive || !verifyAccountPassword(password, account.passwordHash)) {
-    res.status(401).json({ error: "Username or password is incorrect" });
-    return;
-  }
-  await db.update(userAccountsTable).set({ lastLoginAt: new Date(), updatedAt: new Date() })
-    .where(eq(userAccountsTable.id, account.id));
-  await db.insert(auditLogsTable).values({
-    actorUserId: account.id, action: "login", entityType: "user_account",
-    entityId: account.id, details: { role: account.role },
-  });
-  setAccountSessionCookie(res, account.id);
-  res.json({ authenticated: true, account: {
-    id: account.id, username: account.username, role: account.role, nik: account.nik,
-  }});
+router.post("/auth/accounts/login", (_req, res): void => {
+  res.status(410).json({ error: "Endpoint login lama dinonaktifkan. Gunakan login NIK." });
 });
 
 router.post("/auth/accounts/logout", (_req, res): void => {
