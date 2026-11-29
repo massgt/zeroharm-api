@@ -25,9 +25,10 @@ router.post("/auth/login", async (req, res): Promise<void> => {
     res.status(400).json({ error: "NIK and password are required" }); return;
   }
   const [member] = await db.select({
-    nik: teamMembersTable.nik, accessRole: teamMembersTable.accessRole, isActive: teamMembersTable.isActive,
+    nik: teamMembersTable.nik, accessRole: teamMembersTable.accessRole, isHse: teamMembersTable.isHse,
+    isPjo: teamMembersTable.isPjo, isActive: teamMembersTable.isActive,
   }).from(teamMembersTable).where(eq(teamMembersTable.nik, nik)).limit(1);
-  const role = member && member.isActive ? roleFromMasterData(member.accessRole) : null;
+  const role = member && member.isActive ? roleFromMasterData(member.accessRole, member.isHse, member.isPjo) : null;
   if (!member || !member.isActive || !role) {
     res.status(401).json({ error: "NIK tidak terdaftar atau role belum ditetapkan di Master Data" }); return;
   }
