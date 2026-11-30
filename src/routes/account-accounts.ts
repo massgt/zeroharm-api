@@ -40,37 +40,36 @@ async function isLoginBlocked(nik: string): Promise<boolean> {
 
 async function recordFailedLogin(nik: string): Promise<number> {
   const key = loginNIKHash(nik);
-  let result;
   try {
-    result = await pool.query<{ attempts: number }>(
-    `INSERT INTO auth_login_attempts (nik_hash, attempts, window_started_at, blocked_until, updated_at)
-     VALUES ($1, 1, now(), NULL, now())
-     ON CONFLICT (nik_hash) DO UPDATE SET
-       attempts = CASE
-         WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN 1
-         ELSE auth_login_attempts.attempts + 1
-       END,
-       window_started_at = CASE
-         WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN now()
-         ELSE auth_login_attempts.window_started_at
-       END,
-       blocked_until = CASE
-         WHEN CASE
+    const result = await pool.query<{ attempts: number }>(
+      `INSERT INTO auth_login_attempts (nik_hash, attempts, window_started_at, blocked_until, updated_at)
+       VALUES ($1, 1, now(), NULL, now())
+       ON CONFLICT (nik_hash) DO UPDATE SET
+         attempts = CASE
            WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN 1
            ELSE auth_login_attempts.attempts + 1
-         END >= $3 THEN now() + ($2 * interval '1 minute')
-         ELSE NULL
-       END,
-       updated_at = now()
-     RETURNING attempts`,
-    [key, LOGIN_WINDOW_MINUTES, LOGIN_MAX_FAILURES],
+         END,
+         window_started_at = CASE
+           WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN now()
+           ELSE auth_login_attempts.window_started_at
+         END,
+         blocked_until = CASE
+           WHEN CASE
+             WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN 1
+             ELSE auth_login_attempts.attempts + 1
+           END >= $3 THEN now() + ($2 * interval '1 minute')
+           ELSE NULL
+         END,
+         updated_at = now()
+       RETURNING attempts`,
+      [key, LOGIN_WINDOW_MINUTES, LOGIN_MAX_FAILURES],
     );
+    return result.rows[0]?.attempts ?? LOGIN_MAX_FAILURES;
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
     if (code === "42P01") return 0;
     throw error;
   }
-  return result.rows[0]?.attempts ?? LOGIN_MAX_FAILURES;
 }
 
 async function clearLoginFailures(nik: string): Promise<void> {
