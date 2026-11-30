@@ -105,7 +105,8 @@ router.post("/auth/login", async (req, res): Promise<void> => {
   }).from(teamMembersTable).where(eq(teamMembersTable.nik, nik)).limit(1);
   const role = member && member.isActive ? roleFromMasterData(member.accessRole) : null;
   if (!member || !member.isActive || !role) {
-    await rejectLogin(); return;
+    // Do not create throttle rows for arbitrary or inactive NIK values.
+    res.status(401).json({ error: "Username atau password salah" }); return;
   }
 
   const matches = await db.select().from(userAccountsTable).where(eq(userAccountsTable.nik, nik)).limit(2);
