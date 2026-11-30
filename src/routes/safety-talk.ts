@@ -7,6 +7,7 @@ import {
 	attendanceUploadLinksTable,
 	excelUploadsTable,
 } from "../db/index.js";
+import { isAdminRequest } from "./auth.js";
 
 const router: IRouter = Router();
 const TARGET_PER_MONTH = 4;
