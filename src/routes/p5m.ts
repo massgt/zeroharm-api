@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, delete as deleteRows, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable,
