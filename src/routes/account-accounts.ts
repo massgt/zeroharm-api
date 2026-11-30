@@ -170,7 +170,7 @@ router.post("/auth/change-password", async (req, res): Promise<void> => {
   res.json({ updated: true, mustChangePassword: false });
 });
 
-const validRoles: string[] = ["admin", "pjo", "supervisor", "hse", "te", "technician", "worker"];
+const validRoles: string[] = ["admin", "pjo", "supervisor", "hse", "worker"];
 
 router.post("/auth/accounts/bootstrap", async (req, res): Promise<void> => {
   if (process.env.VERCEL_ENV === "production") {
