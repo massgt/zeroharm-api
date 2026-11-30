@@ -1,6 +1,6 @@
 import {
   pgTable, uuid, text, boolean, integer, date, timestamp, jsonb,
-  numeric, bigserial, index, unique, check,
+  numeric, bigserial, index, unique, uniqueIndex, check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { teamMembersTable } from "./team-members.js";
@@ -17,7 +17,7 @@ export const userAccountsTable = pgTable("user_accounts", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 }, (t) => [
-  index("user_accounts_nik_idx").on(t.nik),
+  uniqueIndex("user_accounts_nik_unique_idx").on(t.nik).where(sql`${t.nik} IS NOT NULL`),
   index("user_accounts_role_active_idx").on(t.role, t.isActive),
   check("user_accounts_role_check", sql`${t.role} IN ('admin','pjo','supervisor','hse','te','technician','worker')`),
   check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
