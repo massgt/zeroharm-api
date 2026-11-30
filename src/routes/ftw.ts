@@ -8,7 +8,7 @@ import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js
 
 const router: IRouter = Router();
 const readRoles = ["admin", "pjo", "supervisor", "worker"] as const;
-const submissionRoles = ["admin", "worker"] as const;
+const submissionRoles = ["admin", "pjo", "supervisor", "worker"] as const;
 const monitorRoles = ["admin", "pjo", "supervisor"] as const;
 type AnswerInput = {
   questionId?: unknown;
@@ -107,7 +107,7 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
 router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
-  if (actor.role === "worker" || actor.role === "admin") {
+  if (actor.role === "worker" || actor.role === "admin" || actor.role === "pjo" || actor.role === "supervisor") {
     if (!actor.nik) {
       res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
       return;
