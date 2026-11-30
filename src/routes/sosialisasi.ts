@@ -864,12 +864,17 @@ router.get("/dashboard", async (req, res): Promise<void> => {
 			summary,
 		};
 
-		// Seluruh karyawan aktif ditampilkan untuk Admin dan Viewer.
-		// Status cuti tetap disertakan beserta riwayat dan progressnya;
-		// eligibleForTarget hanya menentukan apakah karyawan masuk denominator.
+		// NIK hanya ditampilkan kepada Admin, mengikuti kebijakan privasi
+		// yang sama dengan endpoint Dashboard SAP. Progress tetap terlihat
+		// untuk seluruh viewer, termasuk PJO dan Pengawas.
+		const isAdmin = await isAdminRequest(req);
+		const visibleEmployees = isAdmin
+			? employees
+			: employees.map((employee) => ({ ...employee, nik: "" }));
+
 		res.json({
 			...commonResponse,
-			employees,
+			employees: visibleEmployees,
 		});
 	} catch (error) {
 		req.log.error({ err: error }, "Failed to fetch sosialisasi dashboard");
