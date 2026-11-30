@@ -155,7 +155,7 @@ router.post("/p5m/schedules/import", requireAccountRoles(...scheduleManagerRoles
         if (existing) {
           const [reports] = await tx.select({ id: p5mSubmissionsTable.id }).from(p5mSubmissionsTable).where(eq(p5mSubmissionsTable.scheduleId, existing.id)).limit(1);
           if (reports) { skipped++; continue; }
-          await tx.update(p5mSchedulesTable).set({ title: row.title, notes: row.notes, updatedAt: new Date() }).where(eq(p5mSchedulesTable.id, existing.id));
+          await tx.update(p5mSchedulesTable).set({ title: row.title, notes: row.notes, status: "published", updatedAt: new Date() }).where(eq(p5mSchedulesTable.id, existing.id));
           await tx.delete(p5mScheduleItemsTable).where(eq(p5mScheduleItemsTable.scheduleId, existing.id));
           await tx.insert(p5mScheduleItemsTable).values({ scheduleId: existing.id, sequenceNo: 1, activityTitle: row.activityTitle });
           updated++;
