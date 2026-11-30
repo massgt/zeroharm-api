@@ -24,16 +24,25 @@ function loginNIKHash(nik: string): string {
 
 async function isLoginBlocked(nik: string): Promise<boolean> {
   const key = loginNIKHash(nik);
-  const result = await pool.query<{ blocked: boolean }>(
-    "SELECT COALESCE(blocked_until > now(), false) AS blocked FROM auth_login_attempts WHERE nik_hash = $1",
-    [key],
-  );
-  return result.rows[0]?.blocked ?? false;
+  try {
+    const result = await pool.query<{ blocked: boolean }>(
+      "SELECT COALESCE(blocked_until > now(), false) AS blocked FROM auth_login_attempts WHERE nik_hash = $1",
+      [key],
+    );
+    return result.rows[0]?.blocked ?? false;
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    // Keep login available before the separately reviewed migration is applied.
+    if (code === "42P01") return false;
+    throw error;
+  }
 }
 
 async function recordFailedLogin(nik: string): Promise<number> {
   const key = loginNIKHash(nik);
-  const result = await pool.query<{ attempts: number }>(
+  let result;
+  try {
+    result = await pool.query<{ attempts: number }>(
     `INSERT INTO auth_login_attempts (nik_hash, attempts, window_started_at, blocked_until, updated_at)
      VALUES ($1, 1, now(), NULL, now())
      ON CONFLICT (nik_hash) DO UPDATE SET
@@ -55,12 +64,22 @@ async function recordFailedLogin(nik: string): Promise<number> {
        updated_at = now()
      RETURNING attempts`,
     [key, LOGIN_WINDOW_MINUTES, LOGIN_MAX_FAILURES],
-  );
+    );
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code === "42P01") return 0;
+    throw error;
+  }
   return result.rows[0]?.attempts ?? LOGIN_MAX_FAILURES;
 }
 
 async function clearLoginFailures(nik: string): Promise<void> {
-  await pool.query("DELETE FROM auth_login_attempts WHERE nik_hash = $1", [loginNIKHash(nik)]);
+  try {
+    await pool.query("DELETE FROM auth_login_attempts WHERE nik_hash = $1", [loginNIKHash(nik)]);
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "42P01") throw error;
+  }
 }
 
 router.post("/auth/login", async (req, res): Promise<void> => {
@@ -225,6 +244,12 @@ router.post("/accounts", requireAccountRoles("admin"), async (req, res): Promise
       .where(eq(teamMembersTable.nik, nik)).limit(1);
     if (!member) {
       res.status(400).json({ error: "Personnel NIK was not found" });
+      return;
+    }
+    const [existingAccount] = await db.select({ id: userAccountsTable.id }).from(userAccountsTable)
+      .where(eq(userAccountsTable.nik, nik)).limit(1);
+    if (existingAccount) {
+      res.status(409).json({ error: "An account is already linked to this NIK" });
       return;
     }
   }
