@@ -7,8 +7,8 @@ import {
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
-const readRoles = ["admin", "pjo", "supervisor", "te"] as const;
-const submissionRoles = ["admin", "te"] as const;
+const readRoles = ["admin", "pjo", "supervisor", "worker"] as const;
+const submissionRoles = ["admin", "worker"] as const;
 const monitorRoles = ["admin", "pjo", "supervisor"] as const;
 type AnswerInput = {
   questionId?: unknown;
@@ -107,7 +107,7 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
 router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
-  if (actor.role === "te" || actor.role === "admin") {
+  if (actor.role === "worker" || actor.role === "admin") {
     if (!actor.nik) {
       res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
       return;
@@ -257,11 +257,11 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
 router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
-  if (actor.role === "te" && requestedNik && requestedNik !== actor.nik) {
+  if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
     res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" });
     return;
   }
-  if (actor.role !== "te" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
+  if (actor.role !== "worker" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
     res.status(403).json({ error: "Insufficient permissions" });
     return;
   }
