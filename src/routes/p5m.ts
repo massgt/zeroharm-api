@@ -101,7 +101,7 @@ router.put("/p5m/schedules/:id", requireAccountRoles(...scheduleManagerRoles), a
   const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim() : "Jadwal P5M";
   const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : null;
   const items = Array.isArray(req.body?.items) ? req.body.items : [];
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(scheduleDate) || items.length === 0 || items.length > 100) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduleDate) || items.length === 0 || items.length > 100) {
     res.status(400).json({ error: "Tanggal jadwal atau daftar tema tidak valid" }); return;
   }
   const normalized = items.map((item: any, index: number) => ({
@@ -142,7 +142,7 @@ router.post("/p5m/schedules/import", requireAccountRoles(...scheduleManagerRoles
     notes: typeof row?.notes === "string" ? row.notes.trim() : null,
     activityTitle: typeof row?.activityTitle === "string" ? row.activityTitle.trim() : "",
   }));
-  if (normalizedRows.some((row: any) => !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.scheduleDate) || !row.activityTitle || row.activityTitle.length > 240) ||
+  if (normalizedRows.some((row: any) => !/^\d{4}-\d{2}-\d{2}$/.test(row.scheduleDate) || !row.activityTitle || row.activityTitle.length > 240) ||
       new Set(normalizedRows.map((row: any) => row.scheduleDate)).size !== normalizedRows.length) {
     res.status(400).json({ error: "Pastikan setiap tanggal unik, valid, dan memiliki satu judul tema" }); return;
   }
