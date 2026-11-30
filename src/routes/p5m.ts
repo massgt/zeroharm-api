@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
+import { and, asc, delete as deleteRows, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable,
@@ -92,6 +92,96 @@ router.post("/p5m/schedules", requireAccountRoles(...scheduleManagerRoles), asyn
     req.log?.error({ err: error }, "P5M schedule creation failed");
     res.status(409).json({ error: "Jadwal P5M pada tanggal tersebut sudah tersedia atau data tidak valid" });
   }
+});
+
+
+router.put("/p5m/schedules/:id", requireAccountRoles(...scheduleManagerRoles), async (req, res): Promise<void> => {
+  const scheduleId = String(req.params.id);
+  const scheduleDate = typeof req.body?.scheduleDate === "string" ? req.body.scheduleDate : "";
+  const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim() : "Jadwal P5M";
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : null;
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(scheduleDate) || items.length === 0 || items.length > 100) {
+    res.status(400).json({ error: "Tanggal jadwal atau daftar tema tidak valid" }); return;
+  }
+  const normalized = items.map((item: any, index: number) => ({
+    sequenceNo: index + 1,
+    activityTitle: typeof item?.activityTitle === "string" ? item.activityTitle.trim() : "",
+    activityDetail: typeof item?.activityDetail === "string" ? item.activityDetail.trim() : null,
+    location: typeof item?.location === "string" ? item.location.trim() : null,
+  }));
+  if (normalized.some((item: { activityTitle: string }) => !item.activityTitle || item.activityTitle.length > 240)) {
+    res.status(400).json({ error: "Setiap tema wajib memiliki judul maksimal 240 karakter" }); return;
+  }
+  try {
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(p5mSchedulesTable).where(eq(p5mSchedulesTable.id, scheduleId)).limit(1);
+      if (!existing) throw new Error("NOT_FOUND");
+      const [reports] = await tx.select({ id: p5mSubmissionsTable.id }).from(p5mSubmissionsTable).where(eq(p5mSubmissionsTable.scheduleId, scheduleId)).limit(1);
+      if (reports) throw new Error("HAS_REPORTS");
+      const [schedule] = await tx.update(p5mSchedulesTable).set({ scheduleDate, title, notes, updatedAt: new Date() }).where(eq(p5mSchedulesTable.id, scheduleId)).returning();
+      await tx.delete(p5mScheduleItemsTable).where(eq(p5mScheduleItemsTable.scheduleId, scheduleId));
+      const insertedItems = await tx.insert(p5mScheduleItemsTable).values(normalized.map((item: any) => ({ ...item, scheduleId }))).returning();
+      const actor = res.locals.account as AccountSession;
+      await tx.insert(auditLogsTable).values({ actorUserId: actor.id, action: "update", entityType: "p5m_schedule", entityId: scheduleId, details: { scheduleDate, itemCount: insertedItems.length } });
+      return { ...schedule, items: insertedItems };
+    });
+    res.json(updated);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    res.status(message === "NOT_FOUND" ? 404 : message === "HAS_REPORTS" ? 409 : 400).json({ error: message === "NOT_FOUND" ? "Jadwal tidak ditemukan" : message === "HAS_REPORTS" ? "Jadwal sudah memiliki laporan dan tidak dapat diubah. Buat revisi jadwal baru." : "Gagal memperbarui jadwal P5M" });
+  }
+});
+
+router.post("/p5m/schedules/import", requireAccountRoles(...scheduleManagerRoles), async (req, res): Promise<void> => {
+  const rows = Array.isArray(req.body?.schedules) ? req.body.schedules : [];
+  if (!rows.length || rows.length > 500) { res.status(400).json({ error: "Data import kosong atau melebihi 500 tanggal" }); return; }
+  const normalizedRows = rows.map((row: any) => ({
+    scheduleDate: typeof row?.scheduleDate === "string" ? row.scheduleDate : "",
+    title: typeof row?.title === "string" && row.title.trim() ? row.title.trim() : "Jadwal P5M",
+    notes: typeof row?.notes === "string" ? row.notes.trim() : null,
+    activityTitle: typeof row?.activityTitle === "string" ? row.activityTitle.trim() : "",
+  }));
+  if (normalizedRows.some((row: any) => !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.scheduleDate) || !row.activityTitle || row.activityTitle.length > 240) ||
+      new Set(normalizedRows.map((row: any) => row.scheduleDate)).size !== normalizedRows.length) {
+    res.status(400).json({ error: "Pastikan setiap tanggal unik, valid, dan memiliki satu judul tema" }); return;
+  }
+  const actor = res.locals.account as AccountSession;
+  try {
+    const result = await db.transaction(async (tx) => {
+      let created = 0; let updated = 0; let skipped = 0;
+      for (const row of normalizedRows) {
+        const [existing] = await tx.select().from(p5mSchedulesTable).where(eq(p5mSchedulesTable.scheduleDate, row.scheduleDate)).limit(1);
+        if (existing) {
+          const [reports] = await tx.select({ id: p5mSubmissionsTable.id }).from(p5mSubmissionsTable).where(eq(p5mSubmissionsTable.scheduleId, existing.id)).limit(1);
+          if (reports) { skipped++; continue; }
+          await tx.update(p5mSchedulesTable).set({ title: row.title, notes: row.notes, updatedAt: new Date() }).where(eq(p5mSchedulesTable.id, existing.id));
+          await tx.delete(p5mScheduleItemsTable).where(eq(p5mScheduleItemsTable.scheduleId, existing.id));
+          await tx.insert(p5mScheduleItemsTable).values({ scheduleId: existing.id, sequenceNo: 1, activityTitle: row.activityTitle });
+          updated++;
+        } else {
+          const [schedule] = await tx.insert(p5mSchedulesTable).values({ scheduleDate: row.scheduleDate, title: row.title, notes: row.notes, status: "published", createdBy: actor.id }).returning();
+          await tx.insert(p5mScheduleItemsTable).values({ scheduleId: schedule.id, sequenceNo: 1, activityTitle: row.activityTitle });
+          created++;
+        }
+      }
+      await tx.insert(auditLogsTable).values({ actorUserId: actor.id, action: "import", entityType: "p5m_schedule", details: { total: normalizedRows.length, created, updated, skipped } });
+      return { total: normalizedRows.length, created, updated, skipped };
+    });
+    res.json(result);
+  } catch (error) {
+    req.log?.error({ err: error }, "P5M schedule import failed");
+    res.status(400).json({ error: "Import jadwal P5M gagal diproses" });
+  }
+});
+
+router.patch("/p5m/schedules/:id/archive", requireAccountRoles(...scheduleManagerRoles), async (req, res): Promise<void> => {
+  const scheduleId = String(req.params.id);
+  const [schedule] = await db.update(p5mSchedulesTable).set({ status: "archived", updatedAt: new Date() }).where(eq(p5mSchedulesTable.id, scheduleId)).returning();
+  if (!schedule) { res.status(404).json({ error: "Jadwal tidak ditemukan" }); return; }
+  const actor = res.locals.account as AccountSession;
+  await db.insert(auditLogsTable).values({ actorUserId: actor.id, action: "archive", entityType: "p5m_schedule", entityId: scheduleId, details: { scheduleDate: schedule.scheduleDate } });
+  res.json(schedule);
 });
 
 router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (req, res): Promise<void> => {
