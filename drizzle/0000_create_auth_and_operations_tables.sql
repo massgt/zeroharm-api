@@ -1,7 +1,8 @@
 -- Create the account, audit, P5M, and FTW tables declared in src/db/schema/operations.ts.
 -- Safe for the current local database: existing operational tables and records are not dropped or rewritten.
--- Apply after the existing team_members role migrations (0001 and 0003).
--- This migration also supplies the missing dependency required by migrations 0002 and 0004.
+-- Requires the base schema containing team_members.
+-- This is numbered 0000 so user_accounts exists before dependent migrations 0002 and 0004.
+-- The team_members role migrations (0001 and 0003) may be applied after this file.
 
 BEGIN;
 
