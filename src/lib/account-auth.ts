@@ -9,7 +9,7 @@ const COOKIE_NAME = "zh_session";
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const PASSWORD_KEY_LENGTH = 64;
 
-export type AccountRole = "admin" | "pjo" | "supervisor" | "te" | "worker";
+export type AccountRole = "admin" | "pjo" | "supervisor" | "worker";
 
 export interface AccountSession {
   id: string;
@@ -24,7 +24,6 @@ export function roleFromMasterData(accessRole: string | null | undefined): Accou
     case "hse": return "admin";
     case "pjo": return "pjo";
     case "supervisor": return "supervisor";
-    case "te": return "te";
     case "crew":
     case "operator":
     case "worker": return "worker";
