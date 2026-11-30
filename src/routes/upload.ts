@@ -2137,6 +2137,21 @@ router.post(
 				},
 			} as const;
 
+			const supervisorNiks = new Set([
+				"C-027910",
+				"C-042739",
+				"C-079700",
+				"C-049954",
+				"C-075988",
+			]);
+
+			const importedAccessRole = (nik: string, role: string) => {
+				if (role === "PJO") return "pjo";
+				if (role === "HSE") return "hse";
+				if (supervisorNiks.has(nik.trim().toUpperCase())) return "supervisor";
+				return "crew";
+			};
+
 			const roleFlags = {
 				PJO: {
 					accessRole: "pjo",
@@ -2381,11 +2396,6 @@ router.post(
 					errors.push({ row: excelRow, nik, reason: "Kategori FTW harus GENERAL, DRIVER, atau NON_DRIVER" });
 					return;
 				}
-				if (role === "TE" && ftwCategory === "GENERAL") {
-					errors.push({ row: excelRow, nik, reason: "Personel TE wajib memilih kategori DRIVER atau NON_DRIVER" });
-					return;
-				}
-
 				const invalidTarget = Object.entries(targets).find(
 					([, value]) => value === null,
 				);
@@ -2446,8 +2456,9 @@ router.post(
 								isOnLeave: employee.isOnLeave,
 								ftwCategory: employee.ftwCategory,
 
-								// Konfigurasi Role
+								// Role akun ditentukan oleh PJO/HSE dan allowlist NIK Supervisor.
 								...roleFlags[employee.role],
+								accessRole: importedAccessRole(employee.nik, employee.role),
 
 								// Target SAP dan OPK
 								...employee.targets,
@@ -2464,8 +2475,9 @@ router.post(
 							isOnLeave: employee.isOnLeave,
 							ftwCategory: employee.ftwCategory,
 
-							// Konfigurasi Role
+							// Role akun ditentukan oleh PJO/HSE dan allowlist NIK Supervisor.
 							...roleFlags[employee.role],
+							accessRole: importedAccessRole(employee.nik, employee.role),
 
 							// Target SAP dan OPK
 							...employee.targets,
