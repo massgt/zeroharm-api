@@ -118,7 +118,12 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   if (actor.role === "supervisor") conditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
   else if (supervisorNik) conditions.push(eq(userAccountsTable.nik, supervisorNik));
 
-  const [totalRows, summaryRows, trendRows] = await Promise.all([
+  const supervisorConditions: SQL[] = [];
+  if (from) supervisorConditions.push(gte(p5mSchedulesTable.scheduleDate, from));
+  if (to) supervisorConditions.push(lte(p5mSchedulesTable.scheduleDate, to));
+  if (shift && ["DAY", "NIGHT", "MOBILE"].includes(shift)) supervisorConditions.push(eq(p5mSubmissionsTable.shift, shift));
+
+  const [totalRows, summaryRows, trendRows, supervisorRows] = await Promise.all([
     db.select({ total: count() }).from(p5mSubmissionsTable)
       .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
@@ -143,6 +148,13 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
       .where(conditions.length ? and(...conditions) : undefined)
       .groupBy(p5mSchedulesTable.scheduleDate)
       .orderBy(p5mSchedulesTable.scheduleDate),
+    db.selectDistinct({ nik: userAccountsTable.nik, name: teamMembersTable.name })
+      .from(p5mSubmissionsTable)
+      .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+      .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+      .where(supervisorConditions.length ? and(...supervisorConditions) : undefined)
+      .orderBy(teamMembersTable.name),
   ]);
 
   const total = Number(totalRows[0]?.total ?? 0);
@@ -193,6 +205,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   res.json({
     data: submissions, total, page, pageSize,
     totalPages: Math.ceil(total / pageSize), summary,
+    supervisors: supervisorRows.filter(row => row.nik).map(row => ({ nik: row.nik, name: row.name ?? "Nama tidak ditemukan" })),
     trend: trendRows.map(row => ({
       date: row.date,
       percent: Number(row.totalItems) ? Math.round(Number(row.compliant) / Number(row.totalItems) * 100) : 0,
