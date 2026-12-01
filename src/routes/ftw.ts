@@ -277,9 +277,30 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   const answers = ids.length
     ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids))
     : [];
+  const niks = [...new Set(submissions.map((submission) => submission.nik))];
+  const members = niks.length
+    ? await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department })
+        .from(teamMembersTable).where(inArray(teamMembersTable.nik, niks))
+    : [];
+  const questionIds = [...new Set(answers.map((answer) => answer.questionId))];
+  const questions = questionIds.length
+    ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText, answerType: ftwQuestionsTable.answerType })
+        .from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds))
+    : [];
+  const optionIds = answers.flatMap((answer) => answer.selectedOptionIds ?? []);
+  const options = optionIds.length
+    ? await db.select({ id: ftwQuestionOptionsTable.id, optionLabel: ftwQuestionOptionsTable.optionLabel })
+        .from(ftwQuestionOptionsTable).where(inArray(ftwQuestionOptionsTable.id, optionIds))
+    : [];
   res.json(submissions.map((submission) => ({
     ...submission,
-    answers: answers.filter((answer) => answer.submissionId === submission.id),
+    member: members.find((member) => member.nik === submission.nik) ?? null,
+    answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({
+      ...answer,
+      questionText: questions.find((question) => question.id === answer.questionId)?.questionText ?? "Pertanyaan tidak ditemukan",
+      answerType: questions.find((question) => question.id === answer.questionId)?.answerType ?? null,
+      selectedOptionLabels: (answer.selectedOptionIds ?? []).map((id) => options.find((option) => option.id === id)?.optionLabel ?? id),
+    })),
   })));
 });
 
