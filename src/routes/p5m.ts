@@ -205,7 +205,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   res.json({
     data: submissions, total, page, pageSize,
     totalPages: Math.ceil(total / pageSize), summary,
-    supervisors: supervisorRows.filter(row => row.nik).map(row => ({ nik: row.nik, name: row.name ?? "Nama tidak ditemukan" })),
+    supervisors: supervisorRows.filter(row => row.nik).map(row => ({ nik: row.nik!, name: row.name ?? "Nama tidak ditemukan" })),
     trend: trendRows.map(row => ({
       date: row.date,
       percent: Number(row.totalItems) ? Math.round(Number(row.compliant) / Number(row.totalItems) * 100) : 0,
