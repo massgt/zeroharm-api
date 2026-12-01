@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import ExcelJS from "exceljs";
 import { and, asc, count, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
@@ -34,7 +35,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   const conditions: SQL[] = [];
   if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
   if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
-  if (shift && ["DAY", "NIGHT"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
+  if (shift && ["DAY", "NIGHT", "MOBILE"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
   if (actor.role === "supervisor") conditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
   else if (supervisorNik) conditions.push(eq(userAccountsTable.nik, supervisorNik));
 
@@ -123,32 +124,40 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
 router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
   const [schedule] = await db.select().from(p5mSchedulesTable)
     .where(eq(p5mSchedulesTable.id, String(req.params.id))).limit(1);
-  if (!schedule) {
-    res.status(404).json({ error: "P5M schedule not found" });
-    return;
-  }
+  if (!schedule) { res.status(404).json({ error: "P5M schedule not found" }); return; }
   const actor = res.locals.account as AccountSession;
-  const submissionConditions: SQL[] = [eq(p5mSubmissionsTable.scheduleId, schedule.id)];
-  if (actor.role === "supervisor") submissionConditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
-  const [items, submissions] = await Promise.all([
+  const [items, allSubmissions] = await Promise.all([
     db.select().from(p5mScheduleItemsTable)
       .where(eq(p5mScheduleItemsTable.scheduleId, schedule.id))
       .orderBy(asc(p5mScheduleItemsTable.sequenceNo)),
-    db.select().from(p5mSubmissionsTable)
-      .where(and(...submissionConditions))
-      .orderBy(asc(p5mSubmissionsTable.shift), desc(p5mSubmissionsTable.submittedAt)),
+    db.select({
+      id: p5mSubmissionsTable.id,
+      supervisorUserId: p5mSubmissionsTable.supervisorUserId,
+      shift: p5mSubmissionsTable.shift,
+      submittedAt: p5mSubmissionsTable.submittedAt,
+      nik: userAccountsTable.nik,
+      supervisorName: teamMembersTable.name,
+    }).from(p5mSubmissionsTable)
+      .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+      .where(eq(p5mSubmissionsTable.scheduleId, schedule.id))
+      .orderBy(desc(p5mSubmissionsTable.submittedAt)),
   ]);
-  const submissionIds = submissions.map((item: typeof p5mSubmissionsTable.$inferSelect) => item.id);
-  const results = submissionIds.length
-    ? await db.select().from(p5mSubmissionItemsTable)
-        .where(inArray(p5mSubmissionItemsTable.submissionId, submissionIds))
-    : [];
+  const ownSubmissionIds = allSubmissions.filter(row => actor.role !== "supervisor" || row.supervisorUserId === actor.id).map(row => row.id);
+  const ownSubmissions = ownSubmissionIds.length ? await db.select().from(p5mSubmissionsTable)
+    .where(inArray(p5mSubmissionsTable.id, ownSubmissionIds)) : [];
+  const results = ownSubmissionIds.length ? await db.select().from(p5mSubmissionItemsTable)
+    .where(inArray(p5mSubmissionItemsTable.submissionId, ownSubmissionIds)) : [];
   res.json({
     ...schedule,
     items,
-    submissions: submissions.map((submission: typeof p5mSubmissionsTable.$inferSelect) => ({
+    shiftLocks: allSubmissions.map(row => ({
+      shift: row.shift, nik: row.nik, supervisorName: row.supervisorName ?? "Nama tidak ditemukan",
+      submittedAt: row.submittedAt,
+    })),
+    submissions: ownSubmissions.map(submission => ({
       ...submission,
-      items: results.filter((item: typeof p5mSubmissionItemsTable.$inferSelect) => item.submissionId === submission.id),
+      items: results.filter(item => item.submissionId === submission.id),
     })),
   });
 });
@@ -290,49 +299,63 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
   const lateReason = typeof req.body?.lateReason === "string" ? req.body.lateReason.trim() : "";
   const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : null;
   const submittedItems = Array.isArray(req.body?.items) ? req.body.items : [];
-  if (!scheduleId || !["DAY", "NIGHT"].includes(shift) || submittedItems.length === 0 || submittedItems.length > 100) {
-    res.status(400).json({ error: "Data laporan P5M tidak valid" });
-    return;
+  if (!scheduleId || !["DAY", "NIGHT", "MOBILE"].includes(shift) || submittedItems.length === 0 || submittedItems.length > 100) {
+    res.status(400).json({ error: "Data laporan P5M tidak valid" }); return;
   }
   const [schedule] = await db.select().from(p5mSchedulesTable)
     .where(eq(p5mSchedulesTable.id, scheduleId)).limit(1);
   if (!schedule || schedule.status !== "published") {
-    res.status(404).json({ error: "Jadwal P5M tidak ditemukan atau belum dipublikasikan" });
-    return;
+    res.status(404).json({ error: "Jadwal P5M tidak ditemukan atau belum dipublikasikan" }); return;
   }
-  const items = await db.select().from(p5mScheduleItemsTable)
-    .where(eq(p5mScheduleItemsTable.scheduleId, schedule.id));
+  const items = await db.select().from(p5mScheduleItemsTable).where(eq(p5mScheduleItemsTable.scheduleId, schedule.id));
   if (items.length !== submittedItems.length) {
-    res.status(400).json({ error: "Semua aktivitas dalam jadwal wajib dilaporkan tepat satu kali" });
-    return;
+    res.status(400).json({ error: "Semua aktivitas dalam jadwal wajib dilaporkan tepat satu kali" }); return;
   }
-  const itemById = new Map(items.map((item) => [item.id, item]));
-  const normalized = submittedItems.map((item: any) => {
-    const scheduleItemId = typeof item?.scheduleItemId === "string" ? item.scheduleItemId : "";
-    const isCompliant = item?.isCompliant;
-    const actualTitle = typeof item?.actualTitle === "string" ? item.actualTitle.trim() : "";
-    return {
-      scheduleItemId, isCompliant,
-      actualTitle: actualTitle || null,
-      notes: typeof item?.notes === "string" ? item.notes.trim() : null,
-    };
-  });
+  const itemById = new Map(items.map(item => [item.id, item]));
+  const normalized = submittedItems.map((item: any) => ({
+    scheduleItemId: typeof item?.scheduleItemId === "string" ? item.scheduleItemId : "",
+    isCompliant: item?.isCompliant,
+    actualTitle: typeof item?.actualTitle === "string" ? item.actualTitle.trim() || null : null,
+    notes: typeof item?.notes === "string" ? item.notes.trim() || null : null,
+  }));
   const ids = new Set(normalized.map((item: { scheduleItemId: string }) => item.scheduleItemId));
   if (ids.size !== items.length || normalized.some((item: { scheduleItemId: string; isCompliant: boolean; actualTitle: string | null }) =>
-    !itemById.has(item.scheduleItemId) || typeof item.isCompliant !== "boolean" ||
-    (!item.isCompliant && !item.actualTitle)
+    !itemById.has(item.scheduleItemId) || typeof item.isCompliant !== "boolean" || (!item.isCompliant && !item.actualTitle)
   )) {
-    res.status(400).json({ error: "Periksa kembali status dan aktivitas aktual setiap item" });
-    return;
+    res.status(400).json({ error: "Periksa kembali status dan aktivitas aktual setiap item" }); return;
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" });
   if (schedule.scheduleDate < today && !lateReason) {
-    res.status(400).json({ error: "Alasan keterlambatan wajib diisi untuk laporan tanggal sebelumnya" });
-    return;
+    res.status(400).json({ error: "Alasan keterlambatan wajib diisi untuk laporan tanggal sebelumnya" }); return;
   }
   const actor = res.locals.account as AccountSession;
+  const getExistingLock = async () => {
+    const [existing] = await db.select({
+      nik: userAccountsTable.nik, supervisorName: teamMembersTable.name,
+      submittedAt: p5mSubmissionsTable.submittedAt, shift: p5mSubmissionsTable.shift,
+    }).from(p5mSubmissionsTable)
+      .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+      .where(and(eq(p5mSubmissionsTable.scheduleId, scheduleId), eq(p5mSubmissionsTable.shift, shift)))
+      .limit(1);
+    return existing;
+  };
+  const existing = await getExistingLock();
+  if (existing) {
+    res.status(409).json({
+      code: "P5M_SHIFT_ALREADY_SUBMITTED",
+      error: "Laporan P5M untuk tanggal dan shift ini sudah dibuat.",
+      conflict: {
+        date: schedule.scheduleDate, shift,
+        supervisorName: existing.supervisorName ?? "Nama tidak ditemukan",
+        nik: existing.nik, submittedAt: existing.submittedAt,
+        title: schedule.title,
+      },
+    });
+    return;
+  }
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await db.transaction(async tx => {
       const [submission] = await tx.insert(p5mSubmissionsTable).values({
         scheduleId, supervisorUserId: actor.id, shift, lateReason: lateReason || null, notes,
       }).returning();
@@ -348,7 +371,21 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
     res.status(201).json(result);
   } catch (error) {
     req.log?.error({ err: error }, "P5M submission failed");
-    res.status(409).json({ error: "Laporan untuk jadwal dan shift ini sudah dikirim atau data tidak valid" });
+    // The database unique constraint is the final guard against concurrent submissions.
+    const conflict = await getExistingLock();
+    if (conflict) {
+      res.status(409).json({
+        code: "P5M_SHIFT_ALREADY_SUBMITTED",
+        error: "Laporan P5M untuk tanggal dan shift ini sudah dibuat.",
+        conflict: {
+          date: schedule.scheduleDate, shift,
+          supervisorName: conflict.supervisorName ?? "Nama tidak ditemukan",
+          nik: conflict.nik, submittedAt: conflict.submittedAt, title: schedule.title,
+        },
+      });
+      return;
+    }
+    res.status(409).json({ error: "Laporan P5M gagal disimpan. Periksa kembali data dan coba lagi." });
   }
 });
 
