@@ -20,7 +20,7 @@ router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req
   if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
   const rows = await db.select().from(p5mSchedulesTable)
     .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(desc(p5mSchedulesTable.scheduleDate)).limit(100);
+    .orderBy(asc(p5mSchedulesTable.scheduleDate)).limit(500);
   const scheduleIds = rows.map(row => row.id);
   const items = scheduleIds.length ? await db.select().from(p5mScheduleItemsTable)
     .where(inArray(p5mScheduleItemsTable.scheduleId, scheduleIds))
