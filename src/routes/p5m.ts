@@ -38,6 +38,39 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   if (actor.role === "supervisor") conditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
   else if (supervisorNik) conditions.push(eq(userAccountsTable.nik, supervisorNik));
 
+  const [totalRows, summaryRows, trendRows] = await Promise.all([
+    db.select({ total: count() }).from(p5mSubmissionsTable)
+      .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+      .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .where(conditions.length ? and(...conditions) : undefined),
+    db.select({
+      totalItems: count(p5mSubmissionItemsTable.id),
+      compliant: sql<number>`coalesce(sum(case when ${p5mSubmissionItemsTable.isCompliant} then 1 else 0 end), 0)`,
+      nonCompliant: sql<number>`coalesce(sum(case when ${p5mSubmissionItemsTable.isCompliant} then 0 else 1 end), 0)`,
+    }).from(p5mSubmissionsTable)
+      .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+      .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(p5mSubmissionItemsTable, eq(p5mSubmissionItemsTable.submissionId, p5mSubmissionsTable.id))
+      .where(conditions.length ? and(...conditions) : undefined),
+    db.select({
+      date: p5mSchedulesTable.scheduleDate,
+      totalItems: count(p5mSubmissionItemsTable.id),
+      compliant: sql<number>`coalesce(sum(case when ${p5mSubmissionItemsTable.isCompliant} then 1 else 0 end), 0)`,
+    }).from(p5mSubmissionsTable)
+      .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+      .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(p5mSubmissionItemsTable, eq(p5mSubmissionItemsTable.submissionId, p5mSubmissionsTable.id))
+      .where(conditions.length ? and(...conditions) : undefined)
+      .groupBy(p5mSchedulesTable.scheduleDate)
+      .orderBy(p5mSchedulesTable.scheduleDate),
+  ]);
+
+  const total = Number(totalRows[0]?.total ?? 0);
+  const summary = {
+    totalItems: Number(summaryRows[0]?.totalItems ?? 0),
+    compliant: Number(summaryRows[0]?.compliant ?? 0),
+    nonCompliant: Number(summaryRows[0]?.nonCompliant ?? 0),
+  };
   const rows = await db.select({
     id: p5mSubmissionsTable.id,
     scheduleId: p5mSubmissionsTable.scheduleId,
@@ -56,7 +89,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
     .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(p5mSchedulesTable.scheduleDate), desc(p5mSubmissionsTable.submittedAt))
-    .limit(1000);
+    .limit(pageSize).offset((page - 1) * pageSize);
 
   const ids = rows.map(row => row.id);
   const details = ids.length ? await db.select().from(p5mSubmissionItemsTable)
@@ -77,7 +110,14 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
       nonCompliantCount: items.filter(item => !item.isCompliant).length,
     };
   });
-  res.json(submissions);
+  res.json({
+    data: submissions, total, page, pageSize,
+    totalPages: Math.ceil(total / pageSize), summary,
+    trend: trendRows.map(row => ({
+      date: row.date,
+      percent: Number(row.totalItems) ? Math.round(Number(row.compliant) / Number(row.totalItems) * 100) : 0,
+    })),
+  });
 });
 
 router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
