@@ -151,6 +151,7 @@ export const ftwSubmissionsTable = pgTable("ftw_submissions", {
   shift: text("shift").notNull(),
   category: text("category").notNull(),
   questionnaireVersionId: uuid("questionnaire_version_id").notNull().references(() => ftwQuestionnaireVersionsTable.id, { onDelete: "restrict" }),
+  questionnaireVersionIds: uuid("questionnaire_version_ids").array().notNull().default(sql`ARRAY[]::uuid[]`),
   totalScore: integer("total_score").notNull().default(0),
   fatigueStatus: text("fatigue_status").notNull().default("AMAN_BEKERJA"),
   scoringSnapshot: jsonb("scoring_snapshot").$type<Record<string, unknown>>().notNull().default({}),
