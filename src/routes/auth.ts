@@ -40,7 +40,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     res.json({ authenticated: false, role: "viewer" });
     return;
   }
-  const [member] = account.nik ? await db.select({ name: teamMembersTable.name, jabatan: teamMembersTable.jabatan }).from(teamMembersTable).where(eq(teamMembersTable.nik, account.nik)).limit(1) : [];\n  res.json({ authenticated: true, account: { ...account, displayName: member?.name ?? (account.role === "admin" ? "Administrator" : account.nik), jabatan: member?.jabatan ?? (account.role === "admin" ? "Administrator" : account.role.toUpperCase()) }, role: account.role });
+  const [member] = account.nik ? await db.select({ name: teamMembersTable.name, jabatan: teamMembersTable.jabatan }).from(teamMembersTable).where(eq(teamMembersTable.nik, account.nik)).limit(1) : [];
+  res.json({ authenticated: true, account: { ...account, displayName: member?.name ?? (account.role === "admin" ? "Administrator" : account.nik), jabatan: member?.jabatan ?? (account.role === "admin" ? "Administrator" : account.role.toUpperCase()) }, role: account.role });
 });
 
 export default router;
