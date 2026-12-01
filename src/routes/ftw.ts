@@ -26,6 +26,31 @@ router.get("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (_
   res.json(versions);
 });
 
+router.get("/ftw/questionnaire-versions/:id", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
+    .where(eq(ftwQuestionnaireVersionsTable.id, req.params.id)).limit(1);
+  if (!version) {
+    res.status(404).json({ error: "Versi kuesioner tidak ditemukan" });
+    return;
+  }
+  const questions = await db.select().from(ftwQuestionsTable)
+    .where(eq(ftwQuestionsTable.versionId, version.id))
+    .orderBy(asc(ftwQuestionsTable.sequenceNo));
+  const questionIds = questions.map((question) => question.id);
+  const options = questionIds.length
+    ? await db.select().from(ftwQuestionOptionsTable)
+        .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
+        .orderBy(asc(ftwQuestionOptionsTable.sequenceNo))
+    : [];
+  res.json({
+    ...version,
+    questions: questions.map((question) => ({
+      ...question,
+      options: options.filter((option) => option.questionId === question.id),
+    })),
+  });
+});
+
 router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (req, res): Promise<void> => {
   const category = req.body?.category;
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
@@ -145,7 +170,7 @@ router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, 
   const versionIds = versions.map((item) => item.id);
   const questions = await db.select().from(ftwQuestionsTable)
     .where(inArray(ftwQuestionsTable.versionId, versionIds))
-    .orderBy(asc(ftwQuestionsTable.sequenceNo));
+    .orderBy(asc(ftwQuestionsTable.versionId), asc(ftwQuestionsTable.sequenceNo));
   const questionIds = questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id);
   const options = questionIds.length
     ? await db.select().from(ftwQuestionOptionsTable)
