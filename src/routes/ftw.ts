@@ -7,8 +7,8 @@ import {
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
-const readRoles = ["admin", "pjo", "supervisor", "te"] as const;
-const submissionRoles = ["admin", "supervisor", "te"] as const;
+const readRoles = ["admin", "pjo", "supervisor", "worker"] as const;
+const submissionRoles = ["admin", "pjo", "supervisor", "worker"] as const;
 const monitorRoles = ["admin", "pjo", "supervisor"] as const;
 type AnswerInput = {
   questionId?: unknown;
@@ -107,15 +107,18 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
 router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   let category = typeof req.query.category === "string" ? req.query.category : "";
-  if (actor.role === "te") {
+  if (actor.role === "worker" || actor.role === "admin" || actor.role === "pjo" || actor.role === "supervisor") {
     if (!actor.nik) {
       res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
       return;
     }
-    const [member] = await db.select({ category: teamMembersTable.ftwCategory })
-      .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
-    if (!member) {
-      res.status(404).json({ error: "Data personel tidak ditemukan" });
+    const [member] = await db.select({
+      category: teamMembersTable.ftwCategory,
+      isActive: teamMembersTable.isActive,
+    }).from(teamMembersTable)
+      .where(eq(teamMembersTable.nik, actor.nik)).limit(1);
+    if (!member || !member.isActive) {
+      res.status(403).json({ error: "Data personel tidak aktif atau tidak ditemukan" });
       return;
     }
     category = member.category;
@@ -181,9 +184,12 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
   const questions = await db.select().from(ftwQuestionsTable)
     .where(eq(ftwQuestionsTable.versionId, version.id));
   const byQuestion = new Map(answers.map((answer: AnswerInput) => [String(answer.questionId ?? ""), answer]));
-  if (byQuestion.size !== answers.length || questions.some((question: typeof ftwQuestionsTable.$inferSelect) =>
-    question.isRequired && !byQuestion.has(question.id)
-  )) {
+  const validQuestionIds = new Set(questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id));
+  if (byQuestion.size !== answers.length ||
+      [...byQuestion.keys()].some((questionId) => !validQuestionIds.has(questionId)) ||
+      questions.some((question: typeof ftwQuestionsTable.$inferSelect) =>
+        question.isRequired && !byQuestion.has(question.id)
+      )) {
     res.status(400).json({ error: "Setiap pertanyaan wajib harus dijawab satu kali" });
     return;
   }
@@ -251,11 +257,11 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
 router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
-  if (actor.role === "te" && requestedNik && requestedNik !== actor.nik) {
+  if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
     res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" });
     return;
   }
-  if (actor.role !== "te" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
+  if (actor.role !== "worker" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
     res.status(403).json({ error: "Insufficient permissions" });
     return;
   }

@@ -1,7 +1,8 @@
 import { Router, type IRouter } from "express";
+import { createHmac } from "node:crypto";
 import { count, eq } from "drizzle-orm";
 import {
-  db, userAccountsTable, auditLogsTable, teamMembersTable,
+  db, pool, userAccountsTable, auditLogsTable, teamMembersTable,
 } from "../db/index.js";
 import {
   clearAccountSessionCookie, getAccountSession, hashAccountPassword, roleFromMasterData,
@@ -10,38 +11,133 @@ import {
 } from "../lib/account-auth.js";
 
 const router: IRouter = Router();
+const LOGIN_WINDOW_MINUTES = 15;
+const LOGIN_MAX_FAILURES = 5;
+
+function loginNIKHash(nik: string): string {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("AUTH_SECRET must be configured with at least 32 characters.");
+  }
+  return createHmac("sha256", secret).update(nik).digest("hex");
+}
+
+async function isLoginBlocked(nik: string): Promise<boolean> {
+  const key = loginNIKHash(nik);
+  try {
+    const result = await pool.query<{ blocked: boolean }>(
+      "SELECT COALESCE(blocked_until > now(), false) AS blocked FROM auth_login_attempts WHERE nik_hash = $1",
+      [key],
+    );
+    return result.rows[0]?.blocked ?? false;
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    // Keep login available before the separately reviewed migration is applied.
+    if (code === "42P01") return false;
+    throw error;
+  }
+}
+
+async function recordFailedLogin(nik: string): Promise<number> {
+  const key = loginNIKHash(nik);
+  try {
+    const result = await pool.query<{ attempts: number }>(
+      `INSERT INTO auth_login_attempts (nik_hash, attempts, window_started_at, blocked_until, updated_at)
+       VALUES ($1, 1, now(), NULL, now())
+       ON CONFLICT (nik_hash) DO UPDATE SET
+         attempts = CASE
+           WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN 1
+           ELSE auth_login_attempts.attempts + 1
+         END,
+         window_started_at = CASE
+           WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN now()
+           ELSE auth_login_attempts.window_started_at
+         END,
+         blocked_until = CASE
+           WHEN CASE
+             WHEN auth_login_attempts.window_started_at <= now() - ($2 * interval '1 minute') THEN 1
+             ELSE auth_login_attempts.attempts + 1
+           END >= $3 THEN now() + ($2 * interval '1 minute')
+           ELSE NULL
+         END,
+         updated_at = now()
+       RETURNING attempts`,
+      [key, LOGIN_WINDOW_MINUTES, LOGIN_MAX_FAILURES],
+    );
+    return result.rows[0]?.attempts ?? LOGIN_MAX_FAILURES;
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code === "42P01") return 0;
+    throw error;
+  }
+}
+
+async function clearLoginFailures(nik: string): Promise<void> {
+  try {
+    await pool.query("DELETE FROM auth_login_attempts WHERE nik_hash = $1", [loginNIKHash(nik)]);
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    if (code !== "42P01") throw error;
+  }
+}
+
 router.post("/auth/login", async (req, res): Promise<void> => {
   const nik = typeof req.body?.nik === "string" ? req.body.nik.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!nik || !password || nik.length > 64) {
     res.status(400).json({ error: "NIK and password are required" }); return;
   }
+  if (await isLoginBlocked(nik)) {
+    res.status(429).json({ error: "Terlalu banyak percobaan login. Coba lagi setelah 15 menit." }); return;
+  }
+
+  const rejectLogin = async (): Promise<void> => {
+    const attempts = await recordFailedLogin(nik);
+    if (attempts >= LOGIN_MAX_FAILURES) {
+      res.status(429).json({ error: "Terlalu banyak percobaan login. Coba lagi setelah 15 menit." });
+      return;
+    }
+    res.status(401).json({ error: "Username atau password salah" });
+  };
+
   const [member] = await db.select({
     nik: teamMembersTable.nik, accessRole: teamMembersTable.accessRole, isActive: teamMembersTable.isActive,
   }).from(teamMembersTable).where(eq(teamMembersTable.nik, nik)).limit(1);
   const role = member && member.isActive ? roleFromMasterData(member.accessRole) : null;
   if (!member || !member.isActive || !role) {
-    res.status(401).json({ error: "NIK tidak terdaftar atau role belum ditetapkan di Master Data" }); return;
+    // Do not create throttle rows for arbitrary or inactive NIK values.
+    res.status(401).json({ error: "Username atau password salah" }); return;
   }
+
   const matches = await db.select().from(userAccountsTable).where(eq(userAccountsTable.nik, nik)).limit(2);
   if (matches.length > 1) {
     res.status(409).json({ error: "Terdapat lebih dari satu akun untuk NIK ini. Hubungi administrator." }); return;
   }
   let account = matches[0];
   if (!account) {
-    if (password !== nik) { res.status(401).json({ error: "Username atau password salah" }); return; }
-    const [created] = await db.insert(userAccountsTable).values({
-      username: nik, nik, role, passwordHash: hashAccountPassword(nik), mustChangePassword: true,
-    }).returning();
-    account = created;
-  } else {
-    if (!account.isActive || !verifyAccountPassword(password, account.passwordHash)) {
-      res.status(401).json({ error: "Username atau password salah" }); return;
+    if (password !== nik) { await rejectLogin(); return; }
+    try {
+      const [created] = await db.insert(userAccountsTable).values({
+        username: nik, nik, role, passwordHash: hashAccountPassword(nik), mustChangePassword: true,
+      }).returning();
+      account = created;
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (code !== "23505") throw error;
+      // A concurrent first login may have created this NIK account first.
+      const [concurrentAccount] = await db.select().from(userAccountsTable)
+        .where(eq(userAccountsTable.nik, nik)).limit(1);
+      if (!concurrentAccount) throw error;
+      account = concurrentAccount;
     }
-    await db.update(userAccountsTable).set({ role, lastLoginAt: new Date(), updatedAt: new Date() })
-      .where(eq(userAccountsTable.id, account.id));
-    account = { ...account, role };
   }
+  if (!account.isActive || !verifyAccountPassword(password, account.passwordHash)) {
+    await rejectLogin(); return;
+  }
+  await db.update(userAccountsTable).set({ role, lastLoginAt: new Date(), updatedAt: new Date() })
+    .where(eq(userAccountsTable.id, account.id));
+  account = { ...account, role };
+  await clearLoginFailures(nik);
   await db.insert(auditLogsTable).values({
     actorUserId: account.id, action: "login", entityType: "user_account",
     entityId: account.id, details: { nik, role },
@@ -74,7 +170,7 @@ router.post("/auth/change-password", async (req, res): Promise<void> => {
   res.json({ updated: true, mustChangePassword: false });
 });
 
-const validRoles: AccountRole[] = ["admin", "pjo", "supervisor", "hse", "te", "technician", "worker"];
+const validRoles: string[] = ["admin", "pjo", "supervisor", "hse", "worker"];
 
 router.post("/auth/accounts/bootstrap", async (req, res): Promise<void> => {
   if (process.env.VERCEL_ENV === "production") {
@@ -148,6 +244,12 @@ router.post("/accounts", requireAccountRoles("admin"), async (req, res): Promise
       .where(eq(teamMembersTable.nik, nik)).limit(1);
     if (!member) {
       res.status(400).json({ error: "Personnel NIK was not found" });
+      return;
+    }
+    const [existingAccount] = await db.select({ id: userAccountsTable.id }).from(userAccountsTable)
+      .where(eq(userAccountsTable.nik, nik)).limit(1);
+    if (existingAccount) {
+      res.status(409).json({ error: "An account is already linked to this NIK" });
       return;
     }
   }
