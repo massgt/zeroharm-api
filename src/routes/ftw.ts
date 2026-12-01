@@ -16,6 +16,7 @@ type AnswerInput = {
   answerText?: unknown;
   answerNumber?: unknown;
   selectedOptionIds?: unknown;
+  note?: unknown;
 };
 
 
@@ -46,10 +47,13 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
       answerType,
       isRequired: question?.isRequired !== false,
       helpText: typeof question?.helpText === "string" ? question.helpText.trim() : null,
+      description: typeof question?.description === "string" ? question.description.trim() : null,
       options: options.map((option: any, optionIndex: number) => ({
         sequenceNo: optionIndex + 1,
         optionLabel: typeof option?.label === "string" ? option.label.trim() : "",
         optionValue: typeof option?.value === "string" ? option.value.trim() : "",
+        score: Number.isInteger(option?.score) && option.score >= 0 ? option.score : 0,
+        requiresNote: option?.requiresNote === true,
       })),
     };
   });
@@ -86,6 +90,7 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
         answerType: question.answerType,
         isRequired: question.isRequired,
         helpText: question.helpText,
+        description: question.description,
       }).returning();
       let options: typeof ftwQuestionOptionsTable.$inferSelect[] = [];
       if (question.options.length) {
@@ -198,7 +203,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     ? await db.select().from(ftwQuestionOptionsTable)
         .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
     : [];
-  const normalized: Array<{ questionId: string; answerBoolean: boolean | null; answerText: string | null; answerNumber: string | null; selectedOptionIds: string[] }> = [];
+  const normalized: Array<{ questionId: string; answerBoolean: boolean | null; answerText: string | null; answerNumber: string | null; selectedOptionIds: string[]; note: string | null }> = [];
   for (const question of questions) {
     const answer = byQuestion.get(question.id);
     if (!answer) continue;
@@ -224,26 +229,38 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     if (selected.some((id) => !validOptionIds.has(id))) {
       res.status(400).json({ error: "Pilihan jawaban tidak sesuai dengan pertanyaan" }); return;
     }
+    const selectedOptions = options.filter((option) => option.questionId === question.id && selected.includes(option.id));
+    const requiresNote = selectedOptions.some((option) => option.requiresNote);
+    const note = typeof answer.note === "string" ? answer.note.trim() : "";
+    if (requiresNote && !note) {
+      res.status(400).json({ error: "Catatan wajib diisi untuk jawaban ini", questionId: question.id }); return;
+    }
     normalized.push({
       questionId: question.id,
       answerBoolean: typeof answer.answerBoolean === "boolean" ? answer.answerBoolean : null,
       answerText: typeof answer.answerText === "string" ? answer.answerText.trim() : null,
       answerNumber: typeof answer.answerNumber === "number" ? String(answer.answerNumber) : null,
       selectedOptionIds: selected,
+      note: note || null,
     });
   }
   try {
+    const scoreByOption = new Map(options.map((option) => [option.id, option.score]));
+    const totalScore = normalized.reduce((sum, answer) => sum + answer.selectedOptionIds.reduce((sub, id) => sub + (scoreByOption.get(id) ?? 0), 0), 0);
+    const fatigueStatus = totalScore === 0 ? "AMAN_BEKERJA" : totalScore <= 4 ? "PENGAWASAN_PRIBADI" : totalScore <= 8 ? "PENGAWASAN_PENGAWAS" : "TIDAK_DAPAT_BEKERJA";
+    const scoringSnapshot = { versionId: version.id, versionNo: version.versionNo, totalScore, fatigueStatus, answers: normalized.map(answer => ({ questionId: answer.questionId, selectedOptionIds: answer.selectedOptionIds, score: answer.selectedOptionIds.reduce((sum, id) => sum + (scoreByOption.get(id) ?? 0), 0) })) };
     const result = await db.transaction(async (tx) => {
       const [submission] = await tx.insert(ftwSubmissionsTable).values({
         userId: actor.id, nik: member.nik, eventDate, shift,
         category: member.category, questionnaireVersionId: version.id,
+        totalScore, fatigueStatus, scoringSnapshot,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
-        normalized.map((answer: { questionId: string; answerBoolean: boolean | null; answerText: string | null; answerNumber: string | null; selectedOptionIds: string[] }) => ({ ...answer, submissionId: submission.id })),
+        normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
       ).returning();
       await tx.insert(auditLogsTable).values({
         actorUserId: actor.id, action: "submit", entityType: "ftw_submission",
-        entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: member.category, answerCount: insertedAnswers.length },
+        entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: member.category, answerCount: insertedAnswers.length, totalScore, fatigueStatus },
       });
       return { ...submission, answers: insertedAnswers };
     });
