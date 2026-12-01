@@ -132,17 +132,19 @@ router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, 
     res.status(400).json({ error: "Kategori kuesioner tidak valid" });
     return;
   }
-  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
+  const versions = await db.select().from(ftwQuestionnaireVersionsTable)
     .where(and(
-      eq(ftwQuestionnaireVersionsTable.category, category),
+      inArray(ftwQuestionnaireVersionsTable.category, category === "GENERAL" ? ["GENERAL"] : ["GENERAL", category]),
       eq(ftwQuestionnaireVersionsTable.isActive, true),
-    )).limit(1);
+    ));
+  const version = versions.find((item) => item.category === category) ?? versions.find((item) => item.category === "GENERAL");
   if (!version) {
-    res.status(404).json({ error: "Kuesioner aktif belum tersedia" });
+    res.status(404).json({ error: "Kuesioner umum aktif belum tersedia" });
     return;
   }
+  const versionIds = versions.map((item) => item.id);
   const questions = await db.select().from(ftwQuestionsTable)
-    .where(eq(ftwQuestionsTable.versionId, version.id))
+    .where(inArray(ftwQuestionsTable.versionId, versionIds))
     .orderBy(asc(ftwQuestionsTable.sequenceNo));
   const questionIds = questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id);
   const options = questionIds.length
@@ -150,7 +152,7 @@ router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, 
         .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
         .orderBy(asc(ftwQuestionOptionsTable.sequenceNo))
     : [];
-  res.json({ ...version, questions: questions.map((question: typeof ftwQuestionsTable.$inferSelect) => ({
+  res.json({ ...version, includedVersions: versions.map(({id,category,versionNo,title})=>({id,category,versionNo,title})), questions: questions.map((question: typeof ftwQuestionsTable.$inferSelect) => ({
     ...question,
     options: options.filter((option: typeof ftwQuestionOptionsTable.$inferSelect) => option.questionId === question.id),
   })) });
@@ -177,17 +179,19 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     res.status(403).json({ error: "Personel tidak aktif atau tidak ditemukan" });
     return;
   }
-  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
+  const versions = await db.select().from(ftwQuestionnaireVersionsTable)
     .where(and(
-      eq(ftwQuestionnaireVersionsTable.category, member.category),
+      inArray(ftwQuestionnaireVersionsTable.category, member.category === "GENERAL" ? ["GENERAL"] : ["GENERAL", member.category]),
       eq(ftwQuestionnaireVersionsTable.isActive, true),
-    )).limit(1);
+    ));
+  const version = versions.find((item) => item.category === member.category) ?? versions.find((item) => item.category === "GENERAL");
   if (!version) {
-    res.status(404).json({ error: "Kuesioner FTW aktif belum tersedia untuk kategori personel" });
+    res.status(404).json({ error: "Kuesioner FTW umum aktif belum tersedia" });
     return;
   }
+  const versionIds = versions.map((item) => item.id);
   const questions = await db.select().from(ftwQuestionsTable)
-    .where(eq(ftwQuestionsTable.versionId, version.id));
+    .where(inArray(ftwQuestionsTable.versionId, versionIds));
   const byQuestion = new Map(answers.map((answer: AnswerInput) => [String(answer.questionId ?? ""), answer]));
   const validQuestionIds = new Set(questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id));
   if (byQuestion.size !== answers.length ||
@@ -248,11 +252,11 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     const scoreByOption = new Map(options.map((option) => [option.id, option.score]));
     const totalScore = normalized.reduce((sum, answer) => sum + answer.selectedOptionIds.reduce((sub, id) => sub + (scoreByOption.get(id) ?? 0), 0), 0);
     const fatigueStatus = totalScore === 0 ? "AMAN_BEKERJA" : totalScore <= 4 ? "PENGAWASAN_PRIBADI" : totalScore <= 8 ? "PENGAWASAN_PENGAWAS" : "TIDAK_DAPAT_BEKERJA";
-    const scoringSnapshot = { versionId: version.id, versionNo: version.versionNo, totalScore, fatigueStatus, answers: normalized.map(answer => ({ questionId: answer.questionId, selectedOptionIds: answer.selectedOptionIds, score: answer.selectedOptionIds.reduce((sum, id) => sum + (scoreByOption.get(id) ?? 0), 0) })) };
+    const scoringSnapshot = { versionIds, versionId: version.id, versionNo: version.versionNo, totalScore, fatigueStatus, answers: normalized.map(answer => ({ questionId: answer.questionId, selectedOptionIds: answer.selectedOptionIds, score: answer.selectedOptionIds.reduce((sum, id) => sum + (scoreByOption.get(id) ?? 0), 0) })) };
     const result = await db.transaction(async (tx) => {
       const [submission] = await tx.insert(ftwSubmissionsTable).values({
         userId: actor.id, nik: member.nik, eventDate, shift,
-        category: member.category, questionnaireVersionId: version.id,
+        category: member.category, questionnaireVersionId: version.id, questionnaireVersionIds: versionIds,
         totalScore, fatigueStatus, scoringSnapshot,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
