@@ -28,7 +28,7 @@ router.get("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (_
 
 router.get("/ftw/questionnaire-versions/:id", requireAccountRoles("admin"), async (req, res): Promise<void> => {
   const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
-    .where(eq(ftwQuestionnaireVersionsTable.id, req.params.id)).limit(1);
+    .where(eq(ftwQuestionnaireVersionsTable.id, String(req.params.id))).limit(1);
   if (!version) {
     res.status(404).json({ error: "Versi kuesioner tidak ditemukan" });
     return;
