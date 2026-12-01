@@ -24,6 +24,85 @@ router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req
   res.json(rows);
 });
 
+router.get("/p5m/reports/export", requireAccountRoles("admin", "pjo"), async (req, res): Promise<void> => {
+  const from = typeof req.query.from === "string" ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" ? req.query.to : undefined;
+  const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
+  const nik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  const conditions: SQL[] = [];
+  if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
+  if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
+  if (shift && ["DAY", "NIGHT", "MOBILE"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
+  if (nik && nik !== "ALL") conditions.push(eq(userAccountsTable.nik, nik));
+  const rows = await db.select({
+    id: p5mSubmissionsTable.id, scheduleDate: p5mSchedulesTable.scheduleDate,
+    scheduleTitle: p5mSchedulesTable.title, shift: p5mSubmissionsTable.shift,
+    submittedAt: p5mSubmissionsTable.submittedAt, lateReason: p5mSubmissionsTable.lateReason,
+    generalNotes: p5mSubmissionsTable.notes, nik: userAccountsTable.nik,
+    supervisorName: teamMembersTable.name,
+  }).from(p5mSubmissionsTable)
+    .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+    .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+    .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(p5mSchedulesTable.scheduleDate), desc(p5mSubmissionsTable.submittedAt))
+    .limit(10000);
+  const ids = rows.map(row => row.id);
+  const details = ids.length ? await db.select().from(p5mSubmissionItemsTable)
+    .where(inArray(p5mSubmissionItemsTable.submissionId, ids)) : [];
+  const itemIds = [...new Set(details.map(row => row.scheduleItemId))];
+  const plans = itemIds.length ? await db.select().from(p5mScheduleItemsTable)
+    .where(inArray(p5mScheduleItemsTable.id, itemIds)) : [];
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Zero Harm 2.0 - PT Minergo Visi Maxima";
+  workbook.created = new Date();
+  const sheet = workbook.addWorksheet("Laporan P5M", { views: [{ state: "frozen", ySplit: 1 }] });
+  sheet.columns = [
+    { header: "Tanggal", key: "date", width: 14 },
+    { header: "Shift", key: "shift", width: 16 },
+    { header: "NIK Pengawas", key: "nik", width: 18 },
+    { header: "Nama Pengawas", key: "name", width: 28 },
+    { header: "Waktu Laporan", key: "submittedAt", width: 22 },
+    { header: "Judul Jadwal", key: "scheduleTitle", width: 24 },
+    { header: "Tema Plan", key: "plan", width: 42 },
+    { header: "Tema Aktual", key: "actual", width: 42 },
+    { header: "Status", key: "status", width: 16 },
+    { header: "Keterangan Tema", key: "itemNotes", width: 32 },
+    { header: "Alasan Keterlambatan", key: "lateReason", width: 32 },
+    { header: "Catatan Umum", key: "generalNotes", width: 32 },
+  ];
+  sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+  sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF17365D" } };
+  for (const row of rows) {
+    const reportItems = details.filter(item => item.submissionId === row.id);
+    for (const item of reportItems) {
+      sheet.addRow({
+        date: row.scheduleDate,
+        shift: row.shift === "DAY" ? "Shift 1" : row.shift === "NIGHT" ? "Shift 2" : "Tim Mobile",
+        nik: row.nik ?? "-",
+        name: row.supervisorName ?? "Nama tidak ditemukan",
+        submittedAt: new Date(row.submittedAt).toLocaleString("id-ID", { timeZone: "Asia/Makassar" }),
+        scheduleTitle: row.scheduleTitle,
+        plan: plans.find(plan => plan.id === item.scheduleItemId)?.activityTitle ?? "-",
+        actual: item.actualTitle ?? "-",
+        status: item.isCompliant ? "Sesuai" : "Tidak sesuai",
+        itemNotes: item.notes ?? "",
+        lateReason: row.lateReason ?? "",
+        generalNotes: row.generalNotes ?? "",
+      });
+    }
+  }
+  sheet.autoFilter = { from: "A1", to: "L1" };
+  sheet.eachRow((row, rowNumber) => {
+    if (rowNumber > 1) row.alignment = { vertical: "top", wrapText: true };
+  });
+  const buffer = await workbook.xlsx.writeBuffer();
+  const fileDate = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", `attachment; filename="Laporan_P5M_${fileDate}.xlsx"`);
+  res.status(200).send(Buffer.from(buffer));
+});
+
 router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const from = typeof req.query.from === "string" ? req.query.from : undefined;
