@@ -85,12 +85,15 @@ router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async 
     res.status(404).json({ error: "P5M schedule not found" });
     return;
   }
+  const actor = res.locals.account as AccountSession;
+  const submissionConditions: SQL[] = [eq(p5mSubmissionsTable.scheduleId, schedule.id)];
+  if (actor.role === "supervisor") submissionConditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
   const [items, submissions] = await Promise.all([
     db.select().from(p5mScheduleItemsTable)
       .where(eq(p5mScheduleItemsTable.scheduleId, schedule.id))
       .orderBy(asc(p5mScheduleItemsTable.sequenceNo)),
     db.select().from(p5mSubmissionsTable)
-      .where(eq(p5mSubmissionsTable.scheduleId, schedule.id))
+      .where(and(...submissionConditions))
       .orderBy(asc(p5mSubmissionsTable.shift), desc(p5mSubmissionsTable.submittedAt)),
   ]);
   const submissionIds = submissions.map((item: typeof p5mSubmissionsTable.$inferSelect) => item.id);
