@@ -246,7 +246,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
       res.status(400).json({ error: "Pilihan jawaban tidak sesuai dengan pertanyaan" }); return;
     }
     const selectedOptions = options.filter((option) => option.questionId === question.id && selected.includes(option.id));
-    const requiresNote = selectedOptions.some((option) => option.requiresNote);
+    const requiresNote = selectedOptions.some((option) => option.requiresNote || option.score > 0) || (question.answerType === "BOOLEAN" && answer.answerBoolean === false);
     const note = typeof answer.note === "string" ? answer.note.trim() : "";
     if (requiresNote && !note) {
       res.status(400).json({ error: "Catatan wajib diisi untuk jawaban ini", questionId: question.id }); return;
