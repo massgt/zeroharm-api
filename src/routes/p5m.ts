@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
@@ -29,6 +29,8 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   const to = typeof req.query.to === "string" ? req.query.to : undefined;
   const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
   const supervisorNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  const page = Math.max(1, Number.parseInt(String(req.query.page ?? "1"), 10) || 1);
+  const pageSize = Math.min(50, Math.max(1, Number.parseInt(String(req.query.pageSize ?? "10"), 10) || 10));
   const conditions: SQL[] = [];
   if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
   if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
