@@ -235,6 +235,19 @@ router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async 
       .where(eq(p5mSubmissionsTable.scheduleId, schedule.id))
       .orderBy(desc(p5mSubmissionsTable.submittedAt)),
   ]);
+  const allSubmissionIds = allSubmissions.map(row => row.id);
+  const actualRows = allSubmissionIds.length ? await db.select({
+    submissionId: p5mSubmissionItemsTable.submissionId,
+    actualTitle: p5mSubmissionItemsTable.actualTitle,
+  }).from(p5mSubmissionItemsTable)
+    .where(inArray(p5mSubmissionItemsTable.submissionId, allSubmissionIds))
+    .orderBy(asc(p5mSubmissionItemsTable.createdAt)) : [];
+  const actualTitlesBySubmission = new Map<string, string[]>();
+  for (const row of actualRows) {
+    const values = actualTitlesBySubmission.get(row.submissionId) ?? [];
+    if (row.actualTitle && !values.includes(row.actualTitle)) values.push(row.actualTitle);
+    actualTitlesBySubmission.set(row.submissionId, values);
+  }
   const ownSubmissionIds = allSubmissions.filter(row => actor.role !== "supervisor" || row.supervisorUserId === actor.id).map(row => row.id);
   const ownSubmissions = ownSubmissionIds.length ? await db.select().from(p5mSubmissionsTable)
     .where(inArray(p5mSubmissionsTable.id, ownSubmissionIds)) : [];
@@ -246,6 +259,7 @@ router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async 
     shiftLocks: allSubmissions.map(row => ({
       shift: row.shift, nik: row.nik, supervisorName: row.supervisorName ?? "Nama tidak ditemukan",
       submittedAt: row.submittedAt,
+      actualTitle: actualTitlesBySubmission.get(row.id)?.join(" · ") ?? null,
     })),
     submissions: ownSubmissions.map(submission => ({
       ...submission,
