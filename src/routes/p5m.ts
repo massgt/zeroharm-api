@@ -21,7 +21,11 @@ router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req
   const rows = await db.select().from(p5mSchedulesTable)
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(p5mSchedulesTable.scheduleDate)).limit(100);
-  res.json(rows);
+  const scheduleIds = rows.map(row => row.id);
+  const items = scheduleIds.length ? await db.select().from(p5mScheduleItemsTable)
+    .where(inArray(p5mScheduleItemsTable.scheduleId, scheduleIds))
+    .orderBy(asc(p5mScheduleItemsTable.sequenceNo)) : [];
+  res.json(rows.map(row => ({ ...row, items: items.filter(item => item.scheduleId === row.id) })));
 });
 
 router.get("/p5m/reports/export", requireAccountRoles("admin", "pjo"), async (req, res): Promise<void> => {
