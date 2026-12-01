@@ -56,7 +56,7 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
   const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
   const description = typeof req.body?.description === "string" ? req.body.description.trim() : null;
   const questions = Array.isArray(req.body?.questions) ? req.body.questions : [];
-  if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(category) || !title ||
+  if (category !== "GENERAL" || !title ||
       questions.length === 0 || questions.length > 100) {
     res.status(400).json({ error: "Kategori, judul, dan daftar pertanyaan wajib diisi" });
     return;
@@ -136,48 +136,36 @@ router.post("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (
 
 router.get("/ftw/questionnaire", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
-  let category = typeof req.query.category === "string" ? req.query.category : "";
-  if (actor.role === "worker" || actor.role === "admin" || actor.role === "pjo" || actor.role === "supervisor") {
-    if (!actor.nik) {
-      res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
-      return;
-    }
-    const [member] = await db.select({
-      category: teamMembersTable.ftwCategory,
-      isActive: teamMembersTable.isActive,
-    }).from(teamMembersTable)
-      .where(eq(teamMembersTable.nik, actor.nik)).limit(1);
-    if (!member || !member.isActive) {
-      res.status(403).json({ error: "Data personel tidak aktif atau tidak ditemukan" });
-      return;
-    }
-    category = member.category;
-  }
-  if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(category)) {
-    res.status(400).json({ error: "Kategori kuesioner tidak valid" });
+  if (!actor.nik) {
+    res.status(403).json({ error: "Akun belum terhubung dengan NIK personel" });
     return;
   }
-  const versions = await db.select().from(ftwQuestionnaireVersionsTable)
+  const [member] = await db.select({ isActive: teamMembersTable.isActive })
+    .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
+  if (!member || !member.isActive) {
+    res.status(403).json({ error: "Data personel tidak aktif atau tidak ditemukan" });
+    return;
+  }
+  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
     .where(and(
-      inArray(ftwQuestionnaireVersionsTable.category, category === "GENERAL" ? ["GENERAL"] : ["GENERAL", category]),
+      eq(ftwQuestionnaireVersionsTable.category, "GENERAL"),
       eq(ftwQuestionnaireVersionsTable.isActive, true),
-    ));
-  const version = versions.find((item) => item.category === category) ?? versions.find((item) => item.category === "GENERAL");
+    )).limit(1);
   if (!version) {
     res.status(404).json({ error: "Kuesioner umum aktif belum tersedia" });
     return;
   }
-  const versionIds = versions.map((item) => item.id);
+  const versionIds = [version.id];
   const questions = await db.select().from(ftwQuestionsTable)
-    .where(inArray(ftwQuestionsTable.versionId, versionIds))
-    .orderBy(asc(ftwQuestionsTable.versionId), asc(ftwQuestionsTable.sequenceNo));
+    .where(eq(ftwQuestionsTable.versionId, version.id))
+    .orderBy(asc(ftwQuestionsTable.sequenceNo));
   const questionIds = questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id);
   const options = questionIds.length
     ? await db.select().from(ftwQuestionOptionsTable)
         .where(inArray(ftwQuestionOptionsTable.questionId, questionIds))
         .orderBy(asc(ftwQuestionOptionsTable.sequenceNo))
     : [];
-  res.json({ ...version, includedVersions: versions.map(({id,category,versionNo,title})=>({id,category,versionNo,title})), questions: questions.map((question: typeof ftwQuestionsTable.$inferSelect) => ({
+  res.json({ ...version, includedVersions: [{ id: version.id, category: version.category, versionNo: version.versionNo, title: version.title }], questions: questions.map((question: typeof ftwQuestionsTable.$inferSelect) => ({
     ...question,
     options: options.filter((option: typeof ftwQuestionOptionsTable.$inferSelect) => option.questionId === question.id),
   })) });
@@ -204,19 +192,18 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     res.status(403).json({ error: "Personel tidak aktif atau tidak ditemukan" });
     return;
   }
-  const versions = await db.select().from(ftwQuestionnaireVersionsTable)
+  const [version] = await db.select().from(ftwQuestionnaireVersionsTable)
     .where(and(
-      inArray(ftwQuestionnaireVersionsTable.category, member.category === "GENERAL" ? ["GENERAL"] : ["GENERAL", member.category]),
+      eq(ftwQuestionnaireVersionsTable.category, "GENERAL"),
       eq(ftwQuestionnaireVersionsTable.isActive, true),
-    ));
-  const version = versions.find((item) => item.category === member.category) ?? versions.find((item) => item.category === "GENERAL");
+    )).limit(1);
   if (!version) {
     res.status(404).json({ error: "Kuesioner FTW umum aktif belum tersedia" });
     return;
   }
-  const versionIds = versions.map((item) => item.id);
+  const versionIds = [version.id];
   const questions = await db.select().from(ftwQuestionsTable)
-    .where(inArray(ftwQuestionsTable.versionId, versionIds));
+    .where(eq(ftwQuestionsTable.versionId, version.id));
   const byQuestion = new Map(answers.map((answer: AnswerInput) => [String(answer.questionId ?? ""), answer]));
   const validQuestionIds = new Set(questions.map((question: typeof ftwQuestionsTable.$inferSelect) => question.id));
   if (byQuestion.size !== answers.length ||
@@ -281,7 +268,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     const result = await db.transaction(async (tx) => {
       const [submission] = await tx.insert(ftwSubmissionsTable).values({
         userId: actor.id, nik: member.nik, eventDate, shift,
-        category: member.category, questionnaireVersionId: version.id, questionnaireVersionIds: versionIds,
+        category: "GENERAL", questionnaireVersionId: version.id, questionnaireVersionIds: versionIds,
         totalScore, fatigueStatus, scoringSnapshot,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
@@ -289,7 +276,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
       ).returning();
       await tx.insert(auditLogsTable).values({
         actorUserId: actor.id, action: "submit", entityType: "ftw_submission",
-        entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: member.category, answerCount: insertedAnswers.length, totalScore, fatigueStatus },
+        entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: "GENERAL", answerCount: insertedAnswers.length, totalScore, fatigueStatus },
       });
       return { ...submission, answers: insertedAnswers };
     });
