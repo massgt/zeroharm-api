@@ -75,10 +75,10 @@ export const p5mSubmissionsTable = pgTable("p5m_submissions", {
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  unique("p5m_submissions_schedule_supervisor_shift_key").on(t.scheduleId, t.supervisorUserId, t.shift),
+  unique("p5m_submissions_schedule_shift_key").on(t.scheduleId, t.shift),
   index("p5m_submissions_schedule_idx").on(t.scheduleId, t.shift),
   index("p5m_submissions_supervisor_idx").on(t.supervisorUserId, t.submittedAt),
-  check("p5m_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT')`),
+  check("p5m_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
   check("p5m_late_reason_nonblank", sql`${t.lateReason} IS NULL OR length(trim(${t.lateReason})) > 0`),
 ]);
 
