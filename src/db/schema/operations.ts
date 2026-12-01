@@ -122,6 +122,7 @@ export const ftwQuestionsTable = pgTable("ftw_questions", {
   answerType: text("answer_type").notNull(),
   isRequired: boolean("is_required").notNull().default(true),
   helpText: text("help_text"),
+  description: text("description"),
 }, (t) => [
   unique("ftw_questions_version_sequence_key").on(t.versionId, t.sequenceNo),
   index("ftw_questions_version_idx").on(t.versionId, t.sequenceNo),
@@ -135,6 +136,8 @@ export const ftwQuestionOptionsTable = pgTable("ftw_question_options", {
   sequenceNo: integer("sequence_no").notNull(),
   optionLabel: text("option_label").notNull(),
   optionValue: text("option_value").notNull(),
+  score: integer("score").notNull().default(0),
+  requiresNote: boolean("requires_note").notNull().default(false),
 }, (t) => [
   unique("ftw_question_options_question_sequence_key").on(t.questionId, t.sequenceNo),
   unique("ftw_question_options_question_value_key").on(t.questionId, t.optionValue),
@@ -148,6 +151,9 @@ export const ftwSubmissionsTable = pgTable("ftw_submissions", {
   shift: text("shift").notNull(),
   category: text("category").notNull(),
   questionnaireVersionId: uuid("questionnaire_version_id").notNull().references(() => ftwQuestionnaireVersionsTable.id, { onDelete: "restrict" }),
+  totalScore: integer("total_score").notNull().default(0),
+  fatigueStatus: text("fatigue_status").notNull().default("AMAN_BEKERJA"),
+  scoringSnapshot: jsonb("scoring_snapshot").$type<Record<string, unknown>>().notNull().default({}),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   unique("ftw_submissions_nik_date_shift_key").on(t.nik, t.eventDate, t.shift),
@@ -165,6 +171,7 @@ export const ftwAnswersTable = pgTable("ftw_answers", {
   answerBoolean: boolean("answer_boolean"),
   answerText: text("answer_text"),
   answerNumber: numeric("answer_number"),
+  note: text("note"),
   selectedOptionIds: uuid("selected_option_ids").array().notNull().default(sql`ARRAY[]::uuid[]`),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
