@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import { and, asc, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
-  p5mSubmissionItemsTable, auditLogsTable,
+  p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 
@@ -21,6 +21,61 @@ router.get("/p5m/schedules", requireAccountRoles(...monitoringRoles), async (req
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(p5mSchedulesTable.scheduleDate)).limit(100);
   res.json(rows);
+});
+
+router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const from = typeof req.query.from === "string" ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" ? req.query.to : undefined;
+  const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
+  const supervisorNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  const conditions: SQL[] = [];
+  if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
+  if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
+  if (shift && ["DAY", "NIGHT"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
+  if (actor.role === "supervisor") conditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
+  else if (supervisorNik) conditions.push(eq(userAccountsTable.nik, supervisorNik));
+
+  const rows = await db.select({
+    id: p5mSubmissionsTable.id,
+    scheduleId: p5mSubmissionsTable.scheduleId,
+    scheduleDate: p5mSchedulesTable.scheduleDate,
+    scheduleTitle: p5mSchedulesTable.title,
+    shift: p5mSubmissionsTable.shift,
+    submittedAt: p5mSubmissionsTable.submittedAt,
+    lateReason: p5mSubmissionsTable.lateReason,
+    generalNotes: p5mSubmissionsTable.notes,
+    supervisorUserId: p5mSubmissionsTable.supervisorUserId,
+    nik: userAccountsTable.nik,
+    supervisorName: teamMembersTable.name,
+  }).from(p5mSubmissionsTable)
+    .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+    .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+    .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(p5mSchedulesTable.scheduleDate), desc(p5mSubmissionsTable.submittedAt))
+    .limit(1000);
+
+  const ids = rows.map(row => row.id);
+  const details = ids.length ? await db.select().from(p5mSubmissionItemsTable)
+    .where(inArray(p5mSubmissionItemsTable.submissionId, ids)) : [];
+  const scheduleItemIds = [...new Set(details.map(row => row.scheduleItemId))];
+  const plans = scheduleItemIds.length ? await db.select().from(p5mScheduleItemsTable)
+    .where(inArray(p5mScheduleItemsTable.id, scheduleItemIds)) : [];
+  const submissions = rows.map(row => {
+    const items = details.filter(item => item.submissionId === row.id).map(item => ({
+      ...item,
+      planTitle: plans.find(plan => plan.id === item.scheduleItemId)?.activityTitle ?? "-",
+    }));
+    return {
+      ...row,
+      supervisorName: row.supervisorName ?? "Nama tidak ditemukan",
+      items,
+      compliantCount: items.filter(item => item.isCompliant).length,
+      nonCompliantCount: items.filter(item => !item.isCompliant).length,
+    };
+  });
+  res.json(submissions);
 });
 
 router.get("/p5m/schedules/:id", requireAccountRoles(...monitoringRoles), async (req, res): Promise<void> => {
