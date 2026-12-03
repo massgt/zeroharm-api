@@ -277,15 +277,16 @@ router.post("/accounts/:id/reset-password", requireAccountRoles("admin"), async 
     id: userAccountsTable.id, nik: userAccountsTable.nik, role: userAccountsTable.role,
   }).from(userAccountsTable).where(eq(userAccountsTable.id, accountId)).limit(1);
   if (!account) { res.status(404).json({ error: "Akun pengguna tidak ditemukan" }); return; }
-  if (account.role === "admin") {
-    res.status(403).json({ error: "Reset akun administrator harus melalui prosedur pemulihan administrator" }); return;
+  const actor = res.locals.account as AccountSession;
+  if (account.id === actor.id) {
+    res.status(403).json({ error: "Anda tidak dapat mereset password akun sendiri melalui menu ini." }); return;
   }
+  // Admin may reset another admin account; self-reset is always prohibited.
   const temporaryPassword = randomBytes(18).toString("base64url");
   const resetAt = new Date();
   await db.update(userAccountsTable).set({
     passwordHash: hashAccountPassword(temporaryPassword), mustChangePassword: true, updatedAt: resetAt,
   }).where(eq(userAccountsTable.id, account.id));
-  const actor = res.locals.account as AccountSession;
   await db.insert(auditLogsTable).values({
     actorUserId: actor.id, action: "reset_password", entityType: "user_account",
     entityId: account.id, details: { nik: account.nik, role: account.role, mustChangePassword: true },
