@@ -63,9 +63,9 @@ export function verifyAccountPassword(password: string, stored: string): boolean
   }
 }
 
-export function createAccountSessionToken(userId: string): string {
+export function createAccountSessionToken(userId: string, sessionVersion: number): string {
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
-  const payload = `${userId}.${expiresAt}`;
+  const payload = `${userId}.${expiresAt}.${sessionVersion}`;
   return `${payload}.${signature(payload)}`;
 }
 
@@ -74,13 +74,15 @@ export async function getAccountSession(req: {
 }): Promise<AccountSession | null> {
   const token = req.cookies?.[COOKIE_NAME];
   if (!token) return null;
-  const [id, expiresText, suppliedSignature, extra] = token.split(".");
-  if (!id || !expiresText || !suppliedSignature || extra !== undefined) return null;
+  const [id, expiresText, versionText, suppliedSignature, extra] = token.split(".");
+  if (!id || !expiresText || !versionText || !suppliedSignature || extra !== undefined) return null;
+  const sessionVersion = Number(versionText);
+  if (!Number.isSafeInteger(sessionVersion)) return null;
   const expiresAt = Number(expiresText);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= Math.floor(Date.now() / 1000)) return null;
 
   try {
-    const payload = `${id}.${expiresText}`;
+    const payload = `${id}.${expiresText}.${versionText}`;
     const expected = Buffer.from(signature(payload));
     const actual = Buffer.from(suppliedSignature);
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
@@ -91,8 +93,9 @@ export async function getAccountSession(req: {
       nik: userAccountsTable.nik,
       mustChangePassword: userAccountsTable.mustChangePassword,
       accountActive: userAccountsTable.isActive,
+      updatedAt: userAccountsTable.updatedAt,
     }).from(userAccountsTable).where(eq(userAccountsTable.id, id)).limit(1);
-    if (!account || !account.accountActive || !account.nik) return null;
+    if (!account || !account.accountActive || !account.nik || account.updatedAt.getTime() !== sessionVersion) return null;
 
     const [member] = await db.select({
       accessRole: teamMembersTable.accessRole,
@@ -139,8 +142,8 @@ export function requireAccountRoles(...allowedRoles: AccountRole[]): RequestHand
   };
 }
 
-export function setAccountSessionCookie(res: Response, userId: string): void {
-  res.cookie(COOKIE_NAME, createAccountSessionToken(userId), {
+export function setAccountSessionCookie(res: Response, userId: string, updatedAt: Date): void {
+  res.cookie(COOKIE_NAME, createAccountSessionToken(userId, updatedAt.getTime()), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
