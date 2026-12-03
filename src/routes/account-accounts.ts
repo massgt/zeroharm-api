@@ -202,12 +202,12 @@ router.post("/auth/accounts/bootstrap", async (req, res): Promise<void> => {
     username,
     passwordHash: hashAccountPassword(password),
     role: "admin",
-  }).returning({ id: userAccountsTable.id, username: userAccountsTable.username, role: userAccountsTable.role });
+  }).returning({ id: userAccountsTable.id, username: userAccountsTable.username, role: userAccountsTable.role, updatedAt: userAccountsTable.updatedAt });
   await db.insert(auditLogsTable).values({
     actorUserId: account.id, action: "bootstrap", entityType: "user_account",
     entityId: account.id, details: { username: account.username, role: account.role },
   });
-  setAccountSessionCookie(res, account.id);
+  setAccountSessionCookie(res, account.id, account.updatedAt);
   res.status(201).json({ account });
 });
 
