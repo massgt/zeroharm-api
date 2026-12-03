@@ -20,7 +20,12 @@ export interface AccountSession {
 }
 
 export function roleFromMasterData(accessRole: string | null | undefined): AccountRole | null {
-  switch ((accessRole ?? "").trim().toLowerCase()) {
+  // Legacy/imported personnel rows may have NULL access_role. In Master Data,
+  // an active member with no PJO/HSE/Supervisor designation is the default Crew role.
+  // Keep unknown non-empty values denied rather than silently granting access.
+  const normalized = (accessRole ?? "").trim().toLowerCase();
+  if (!normalized) return "worker";
+  switch (normalized) {
     case "hse": return "admin";
     case "pjo": return "pjo";
     case "supervisor": return "supervisor";
