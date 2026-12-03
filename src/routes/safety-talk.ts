@@ -7,6 +7,7 @@ import {
 	attendanceUploadLinksTable,
 	excelUploadsTable,
 } from "../db/index.js";
+import { isAdminRequest } from "./auth.js";
 
 const router: IRouter = Router();
 const TARGET_PER_MONTH = 4;
@@ -278,9 +279,13 @@ router.get("/dashboard", async (req, res): Promise<void> => {
 			summary,
 		};
 
-		// Tampilkan seluruh karyawan aktif, termasuk yang sedang cuti,
-		// untuk semua role. Status cuti hanya mengecualikan mereka dari denominator.
-		res.json({ ...commonResponse, employees });
+		// NIK hanya ditampilkan kepada Admin, konsisten dengan Dashboard SAP.
+		// Seluruh data pencapaian tetap tersedia untuk viewer, PJO, dan Pengawas.
+		const isAdmin = await isAdminRequest(req);
+		const visibleEmployees = isAdmin
+			? employees
+			: employees.map(({ nik: _nik, ...employee }) => employee);
+		res.json({ ...commonResponse, employees: visibleEmployees });
 	} catch (error) {
 		req.log.error({ err: error }, "Failed to fetch Safety Talk dashboard");
 		res.status(500).json({

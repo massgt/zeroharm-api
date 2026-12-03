@@ -1,6 +1,6 @@
 import {
   pgTable, uuid, text, boolean, integer, date, timestamp, jsonb,
-  numeric, bigserial, index, unique, check,
+  numeric, bigserial, index, unique, uniqueIndex, check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { teamMembersTable } from "./team-members.js";
@@ -12,11 +12,12 @@ export const userAccountsTable = pgTable("user_accounts", {
   role: text("role").notNull(),
   nik: text("nik").references(() => teamMembersTable.nik, { onUpdate: "cascade", onDelete: "restrict" }),
   isActive: boolean("is_active").notNull().default(true),
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 }, (t) => [
-  index("user_accounts_nik_idx").on(t.nik),
+  uniqueIndex("user_accounts_nik_unique_idx").on(t.nik).where(sql`${t.nik} IS NOT NULL`),
   index("user_accounts_role_active_idx").on(t.role, t.isActive),
   check("user_accounts_role_check", sql`${t.role} IN ('admin','pjo','supervisor','hse','te','technician','worker')`),
   check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
@@ -74,10 +75,10 @@ export const p5mSubmissionsTable = pgTable("p5m_submissions", {
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  unique("p5m_submissions_schedule_supervisor_shift_key").on(t.scheduleId, t.supervisorUserId, t.shift),
+  unique("p5m_submissions_schedule_shift_key").on(t.scheduleId, t.shift),
   index("p5m_submissions_schedule_idx").on(t.scheduleId, t.shift),
   index("p5m_submissions_supervisor_idx").on(t.supervisorUserId, t.submittedAt),
-  check("p5m_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT')`),
+  check("p5m_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
   check("p5m_late_reason_nonblank", sql`${t.lateReason} IS NULL OR length(trim(${t.lateReason})) > 0`),
 ]);
 
@@ -121,6 +122,7 @@ export const ftwQuestionsTable = pgTable("ftw_questions", {
   answerType: text("answer_type").notNull(),
   isRequired: boolean("is_required").notNull().default(true),
   helpText: text("help_text"),
+  description: text("description"),
 }, (t) => [
   unique("ftw_questions_version_sequence_key").on(t.versionId, t.sequenceNo),
   index("ftw_questions_version_idx").on(t.versionId, t.sequenceNo),
@@ -134,6 +136,8 @@ export const ftwQuestionOptionsTable = pgTable("ftw_question_options", {
   sequenceNo: integer("sequence_no").notNull(),
   optionLabel: text("option_label").notNull(),
   optionValue: text("option_value").notNull(),
+  score: integer("score").notNull().default(0),
+  requiresNote: boolean("requires_note").notNull().default(false),
 }, (t) => [
   unique("ftw_question_options_question_sequence_key").on(t.questionId, t.sequenceNo),
   unique("ftw_question_options_question_value_key").on(t.questionId, t.optionValue),
@@ -147,6 +151,10 @@ export const ftwSubmissionsTable = pgTable("ftw_submissions", {
   shift: text("shift").notNull(),
   category: text("category").notNull(),
   questionnaireVersionId: uuid("questionnaire_version_id").notNull().references(() => ftwQuestionnaireVersionsTable.id, { onDelete: "restrict" }),
+  questionnaireVersionIds: uuid("questionnaire_version_ids").array().notNull().default(sql`ARRAY[]::uuid[]`),
+  totalScore: integer("total_score").notNull().default(0),
+  fatigueStatus: text("fatigue_status").notNull().default("AMAN_BEKERJA"),
+  scoringSnapshot: jsonb("scoring_snapshot").$type<Record<string, unknown>>().notNull().default({}),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   unique("ftw_submissions_nik_date_shift_key").on(t.nik, t.eventDate, t.shift),
@@ -164,6 +172,7 @@ export const ftwAnswersTable = pgTable("ftw_answers", {
   answerBoolean: boolean("answer_boolean"),
   answerText: text("answer_text"),
   answerNumber: numeric("answer_number"),
+  note: text("note"),
   selectedOptionIds: uuid("selected_option_ids").array().notNull().default(sql`ARRAY[]::uuid[]`),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
