@@ -296,10 +296,13 @@ router.post("/accounts/:id/reset-password", requireAccountRoles("admin"), async 
 router.get("/accounts", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
   const accounts = await db.select({
     id: userAccountsTable.id, username: userAccountsTable.username,
+    name: teamMembersTable.name,
     role: userAccountsTable.role, nik: userAccountsTable.nik,
     isActive: userAccountsTable.isActive, createdAt: userAccountsTable.createdAt,
     lastLoginAt: userAccountsTable.lastLoginAt,
-  }).from(userAccountsTable).orderBy(userAccountsTable.username);
+  }).from(userAccountsTable)
+    .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+    .orderBy(teamMembersTable.name, userAccountsTable.username);
   res.json(accounts);
 });
 
