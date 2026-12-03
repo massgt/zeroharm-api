@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { count, eq } from "drizzle-orm";
 import {
   db, pool, userAccountsTable, auditLogsTable, teamMembersTable,
@@ -134,15 +134,16 @@ router.post("/auth/login", async (req, res): Promise<void> => {
   if (!account.isActive || !verifyAccountPassword(password, account.passwordHash)) {
     await rejectLogin(); return;
   }
-  await db.update(userAccountsTable).set({ role, lastLoginAt: new Date(), updatedAt: new Date() })
+  const loginTimestamp = new Date();
+  await db.update(userAccountsTable).set({ role, lastLoginAt: loginTimestamp, updatedAt: loginTimestamp })
     .where(eq(userAccountsTable.id, account.id));
-  account = { ...account, role };
+  account = { ...account, role, updatedAt: loginTimestamp };
   await clearLoginFailures(nik);
   await db.insert(auditLogsTable).values({
     actorUserId: account.id, action: "login", entityType: "user_account",
     entityId: account.id, details: { nik, role },
   });
-  setAccountSessionCookie(res, account.id);
+  setAccountSessionCookie(res, account.id, account.updatedAt);
   res.json({ authenticated: true, account: {
     id: account.id, username: account.username, nik, role, mustChangePassword: account.mustChangePassword,
   }});
@@ -160,13 +161,15 @@ router.post("/auth/change-password", async (req, res): Promise<void> => {
   if (!account || !verifyAccountPassword(currentPassword, account.passwordHash)) {
     res.status(401).json({ error: "Password saat ini tidak sesuai" }); return;
   }
+  const changedAt = new Date();
   await db.update(userAccountsTable).set({
-    passwordHash: hashAccountPassword(newPassword), mustChangePassword: false, updatedAt: new Date(),
+    passwordHash: hashAccountPassword(newPassword), mustChangePassword: false, updatedAt: changedAt,
   }).where(eq(userAccountsTable.id, session.id));
   await db.insert(auditLogsTable).values({
     actorUserId: session.id, action: "change_password", entityType: "user_account",
     entityId: session.id, details: { forced: session.mustChangePassword },
   });
+  setAccountSessionCookie(res, session.id, changedAt);
   res.json({ updated: true, mustChangePassword: false });
 });
 
@@ -199,12 +202,12 @@ router.post("/auth/accounts/bootstrap", async (req, res): Promise<void> => {
     username,
     passwordHash: hashAccountPassword(password),
     role: "admin",
-  }).returning({ id: userAccountsTable.id, username: userAccountsTable.username, role: userAccountsTable.role });
+  }).returning({ id: userAccountsTable.id, username: userAccountsTable.username, role: userAccountsTable.role, updatedAt: userAccountsTable.updatedAt });
   await db.insert(auditLogsTable).values({
     actorUserId: account.id, action: "bootstrap", entityType: "user_account",
     entityId: account.id, details: { username: account.username, role: account.role },
   });
-  setAccountSessionCookie(res, account.id);
+  setAccountSessionCookie(res, account.id, account.updatedAt);
   res.status(201).json({ account });
 });
 
@@ -268,13 +271,38 @@ router.post("/accounts", requireAccountRoles("admin"), async (req, res): Promise
   res.status(201).json({ account });
 });
 
+router.post("/accounts/:id/reset-password", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const accountId = String(req.params.id);
+  const [account] = await db.select({
+    id: userAccountsTable.id, nik: userAccountsTable.nik, role: userAccountsTable.role,
+  }).from(userAccountsTable).where(eq(userAccountsTable.id, accountId)).limit(1);
+  if (!account) { res.status(404).json({ error: "Akun pengguna tidak ditemukan" }); return; }
+  const actor = res.locals.account as AccountSession;
+  if (account.id === actor.id) {
+    res.status(403).json({ error: "Anda tidak dapat mereset password akun sendiri melalui menu ini." }); return;
+  }
+  // Admin may reset another admin account; self-reset is always prohibited.
+  const temporaryPassword = randomBytes(18).toString("base64url");
+  const resetAt = new Date();
+  await db.update(userAccountsTable).set({
+    passwordHash: hashAccountPassword(temporaryPassword), mustChangePassword: true, updatedAt: resetAt,
+  }).where(eq(userAccountsTable.id, account.id));
+  await db.insert(auditLogsTable).values({
+    actorUserId: actor.id, action: "reset_password", entityType: "user_account",
+    entityId: account.id, details: { nik: account.nik, role: account.role, mustChangePassword: true },
+  });
+  res.json({ reset: true, temporaryPassword, mustChangePassword: true });
+});
 router.get("/accounts", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
   const accounts = await db.select({
     id: userAccountsTable.id, username: userAccountsTable.username,
+    name: teamMembersTable.name,
     role: userAccountsTable.role, nik: userAccountsTable.nik,
     isActive: userAccountsTable.isActive, createdAt: userAccountsTable.createdAt,
     lastLoginAt: userAccountsTable.lastLoginAt,
-  }).from(userAccountsTable).orderBy(userAccountsTable.username);
+  }).from(userAccountsTable)
+    .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
+    .orderBy(teamMembersTable.name, userAccountsTable.username);
   res.json(accounts);
 });
 

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import ExcelJS from "exceljs";
-import { and, asc, count, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
@@ -33,11 +33,16 @@ router.get("/p5m/reports/export", requireAccountRoles("admin", "pjo"), async (re
   const to = typeof req.query.to === "string" ? req.query.to : undefined;
   const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
   const nik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
   const conditions: SQL[] = [];
   if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
   if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
   if (shift && ["DAY", "NIGHT", "MOBILE"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
   if (nik && nik !== "ALL") conditions.push(eq(userAccountsTable.nik, nik));
+  if (search) {
+    const pattern = "%" + search + "%";
+    conditions.push(or(ilike(teamMembersTable.name, pattern), ilike(userAccountsTable.nik, pattern), ilike(p5mSchedulesTable.title, pattern), ilike(p5mSubmissionsTable.shift, pattern), ilike(p5mSubmissionsTable.notes, pattern), ilike(p5mSubmissionsTable.lateReason, pattern))!);
+  }
   const rows = await db.select({
     id: p5mSubmissionsTable.id, scheduleDate: p5mSchedulesTable.scheduleDate,
     scheduleTitle: p5mSchedulesTable.title, shift: p5mSubmissionsTable.shift,
@@ -113,6 +118,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   const to = typeof req.query.to === "string" ? req.query.to : undefined;
   const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
   const supervisorNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
   const page = Math.max(1, Number.parseInt(String(req.query.page ?? "1"), 10) || 1);
   const pageSize = Math.min(50, Math.max(1, Number.parseInt(String(req.query.pageSize ?? "10"), 10) || 10));
   const conditions: SQL[] = [];
@@ -121,6 +127,19 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
   if (shift && ["DAY", "NIGHT", "MOBILE"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
   if (actor.role === "supervisor") conditions.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
   else if (supervisorNik) conditions.push(eq(userAccountsTable.nik, supervisorNik));
+  if (search) {
+    const pattern = "%" + search + "%";
+    conditions.push(or(
+      ilike(teamMembersTable.name, pattern),
+      ilike(userAccountsTable.nik, pattern),
+      ilike(p5mSchedulesTable.title, pattern),
+      ilike(p5mSubmissionsTable.shift, pattern),
+      ilike(p5mSubmissionsTable.notes, pattern),
+      ilike(p5mSubmissionsTable.lateReason, pattern),
+      sql<boolean>`EXISTS (SELECT 1 FROM p5m_submission_items psi WHERE psi.submission_id = ${p5mSubmissionsTable.id} AND (lower(CASE WHEN psi.is_compliant THEN 'sesuai' ELSE 'tidak sesuai' END) LIKE lower(${pattern}) OR lower(coalesce(psi.actual_title, '')) LIKE lower(${pattern}) OR lower(coalesce(psi.notes, '')) LIKE lower(${pattern})))`,
+      sql<boolean>`${p5mSchedulesTable.scheduleDate}::text ILIKE ${pattern}`,
+    )!);
+  }
 
   const supervisorConditions: SQL[] = [];
   if (from) supervisorConditions.push(gte(p5mSchedulesTable.scheduleDate, from));
@@ -131,6 +150,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
     db.select({ total: count() }).from(p5mSubmissionsTable)
       .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
       .where(conditions.length ? and(...conditions) : undefined),
     db.select({
       totalItems: count(p5mSubmissionItemsTable.id),
@@ -139,6 +159,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
     }).from(p5mSubmissionsTable)
       .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
       .leftJoin(p5mSubmissionItemsTable, eq(p5mSubmissionItemsTable.submissionId, p5mSubmissionsTable.id))
       .where(conditions.length ? and(...conditions) : undefined),
     db.select({
@@ -148,6 +169,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
     }).from(p5mSubmissionsTable)
       .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
       .leftJoin(p5mSubmissionItemsTable, eq(p5mSubmissionItemsTable.submissionId, p5mSubmissionsTable.id))
       .where(conditions.length ? and(...conditions) : undefined)
       .groupBy(p5mSchedulesTable.scheduleDate)
