@@ -162,6 +162,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
     }).from(p5mSubmissionsTable)
       .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
+      .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
       .leftJoin(p5mSubmissionItemsTable, eq(p5mSubmissionItemsTable.submissionId, p5mSubmissionsTable.id))
       .where(conditions.length ? and(...conditions) : undefined)
       .groupBy(p5mSchedulesTable.scheduleDate)
