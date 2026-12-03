@@ -131,6 +131,8 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
       ilike(p5mSubmissionsTable.shift, pattern),
       ilike(p5mSubmissionsTable.notes, pattern),
       ilike(p5mSubmissionsTable.lateReason, pattern),
+      sql<boolean>`EXISTS (SELECT 1 FROM p5m_submission_items psi WHERE psi.submission_id = ${p5mSubmissionsTable.id} AND (lower(CASE WHEN psi.is_compliant THEN 'sesuai' ELSE 'tidak sesuai' END) LIKE lower(${pattern}) OR lower(coalesce(psi.actual_title, '')) LIKE lower(${pattern}) OR lower(coalesce(psi.notes, '')) LIKE lower(${pattern})))`,
+      sql<boolean>`${p5mSchedulesTable.scheduleDate}::text ILIKE ${pattern}`,
     )!);
   }
 
