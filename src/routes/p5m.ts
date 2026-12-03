@@ -33,11 +33,16 @@ router.get("/p5m/reports/export", requireAccountRoles("admin", "pjo"), async (re
   const to = typeof req.query.to === "string" ? req.query.to : undefined;
   const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
   const nik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
   const conditions: SQL[] = [];
   if (from) conditions.push(gte(p5mSchedulesTable.scheduleDate, from));
   if (to) conditions.push(lte(p5mSchedulesTable.scheduleDate, to));
   if (shift && ["DAY", "NIGHT", "MOBILE"].includes(shift)) conditions.push(eq(p5mSubmissionsTable.shift, shift));
   if (nik && nik !== "ALL") conditions.push(eq(userAccountsTable.nik, nik));
+  if (search) {
+    const pattern = "%" + search + "%";
+    conditions.push(or(ilike(teamMembersTable.name, pattern), ilike(userAccountsTable.nik, pattern), ilike(p5mSchedulesTable.title, pattern), ilike(p5mSubmissionsTable.shift, pattern), ilike(p5mSubmissionsTable.notes, pattern), ilike(p5mSubmissionsTable.lateReason, pattern))!);
+  }
   const rows = await db.select({
     id: p5mSubmissionsTable.id, scheduleDate: p5mSchedulesTable.scheduleDate,
     scheduleTitle: p5mSchedulesTable.title, shift: p5mSubmissionsTable.shift,
