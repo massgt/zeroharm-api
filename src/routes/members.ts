@@ -20,6 +20,21 @@ import { isAdminRequest, requireAdmin } from "./auth.js";
 
 const router: IRouter = Router();
 
+const SUPERVISOR_NIKS = new Set([
+	"C-027910",
+	"C-042739",
+	"C-079700",
+	"C-049954",
+	"C-075988",
+]);
+
+function resolveAccessRole(nik: string, isPjo: boolean, isHse: boolean): "pjo" | "hse" | "supervisor" | "crew" {
+	if (isPjo) return "pjo";
+	if (isHse) return "hse";
+	if (SUPERVISOR_NIKS.has(nik.trim().toUpperCase())) return "supervisor";
+	return "crew";
+}
+
 router.use((req, res, next) => {
 	if (req.method === "GET" || req.method === "HEAD") {
 		next();
@@ -29,12 +44,13 @@ router.use((req, res, next) => {
 });
 
 router.get("/members", async (req, res): Promise<void> => {
-	if (!isAdminRequest(req)) {
+	if (!(await isAdminRequest(req))) {
 		const members = await db
 			.select({
 				name: teamMembersTable.name,
 				department: teamMembersTable.department,
 				jabatan: teamMembersTable.jabatan,
+				accessRole: teamMembersTable.accessRole,
 				isPjo: teamMembersTable.isPjo,
 				isHse: teamMembersTable.isHse,
 				isActive: teamMembersTable.isActive,
@@ -62,13 +78,17 @@ router.post("/members", async (req, res): Promise<void> => {
 
 	const [member] = await db
 		.insert(teamMembersTable)
-		.values(parsed.data)
+		.values({
+			...parsed.data,
+			accessRole: resolveAccessRole(parsed.data.nik, parsed.data.isPjo, parsed.data.isHse),
+		})
 		.onConflictDoUpdate({
 			target: teamMembersTable.nik,
 			set: {
 				name: parsed.data.name,
 				department: parsed.data.department,
 				jabatan: parsed.data.jabatan,
+				accessRole: resolveAccessRole(parsed.data.nik, parsed.data.isPjo, parsed.data.isHse),
 				isSapParticipant: parsed.data.isSapParticipant,
 				isPjo: parsed.data.isPjo,
 				isHse: parsed.data.isHse,
@@ -117,6 +137,24 @@ router.patch("/members/:nik", async (req, res): Promise<void> => {
 	if (d.isOnLeave !== undefined) updateData.isOnLeave = d.isOnLeave;
 	if (d.isSapParticipant !== undefined)
 		updateData.isSapParticipant = d.isSapParticipant;
+
+	// Derive account access from the fixed Supervisor NIK allowlist and PJO/HSE flags.
+	// SAP participation does not grant Supervisor permissions.
+	const [current] = await db.select({
+		isPjo: teamMembersTable.isPjo,
+		isHse: teamMembersTable.isHse,
+	}).from(teamMembersTable).where(eq(teamMembersTable.nik, params.data.nik)).limit(1);
+
+	if (!current) {
+		res.status(404).json({ error: "Member not found" });
+		return;
+	}
+
+	updateData.accessRole = resolveAccessRole(
+		params.data.nik,
+		d.isPjo ?? current.isPjo,
+		d.isHse ?? current.isHse,
+	);
 	if (d.targetTta !== undefined) updateData.targetTta = d.targetTta;
 	if (d.targetHazard !== undefined) updateData.targetHazard = d.targetHazard;
 	if (d.targetInspeksi !== undefined)

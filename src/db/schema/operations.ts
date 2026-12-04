@@ -1,0 +1,182 @@
+import {
+  pgTable, uuid, text, boolean, integer, date, timestamp, jsonb,
+  numeric, bigserial, index, unique, uniqueIndex, check,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { teamMembersTable } from "./team-members.js";
+
+export const userAccountsTable = pgTable("user_accounts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  username: text("username").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  role: text("role").notNull(),
+  nik: text("nik").references(() => teamMembersTable.nik, { onUpdate: "cascade", onDelete: "restrict" }),
+  isActive: boolean("is_active").notNull().default(true),
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("user_accounts_nik_unique_idx").on(t.nik).where(sql`${t.nik} IS NOT NULL`),
+  index("user_accounts_role_active_idx").on(t.role, t.isActive),
+  check("user_accounts_role_check", sql`${t.role} IN ('admin','pjo','supervisor','hse','te','technician','worker')`),
+  check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
+]);
+
+export const auditLogsTable = pgTable("audit_logs", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  actorUserId: uuid("actor_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  action: text("action").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: text("entity_id"),
+  details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("audit_logs_entity_idx").on(t.entityType, t.entityId, t.createdAt),
+  index("audit_logs_actor_idx").on(t.actorUserId, t.createdAt),
+]);
+
+export const p5mSchedulesTable = pgTable("p5m_schedules", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  scheduleDate: date("schedule_date", { mode: "string" }).notNull().unique(),
+  title: text("title").notNull().default("Jadwal P5M"),
+  notes: text("notes"),
+  status: text("status").notNull().default("published"),
+  createdBy: uuid("created_by").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("p5m_schedules_date_idx").on(t.scheduleDate),
+  index("p5m_schedules_created_by_idx").on(t.createdBy),
+  check("p5m_schedules_status_check", sql`${t.status} IN ('draft','published','archived')`),
+]);
+
+export const p5mScheduleItemsTable = pgTable("p5m_schedule_items", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  scheduleId: uuid("schedule_id").notNull().references(() => p5mSchedulesTable.id, { onDelete: "cascade" }),
+  sequenceNo: integer("sequence_no").notNull(),
+  activityTitle: text("activity_title").notNull(),
+  activityDetail: text("activity_detail"),
+  location: text("location"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("p5m_schedule_items_schedule_sequence_key").on(t.scheduleId, t.sequenceNo),
+  index("p5m_schedule_items_schedule_idx").on(t.scheduleId, t.sequenceNo),
+  check("p5m_schedule_items_sequence_check", sql`${t.sequenceNo} > 0`),
+]);
+
+export const p5mSubmissionsTable = pgTable("p5m_submissions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  scheduleId: uuid("schedule_id").notNull().references(() => p5mSchedulesTable.id, { onDelete: "restrict" }),
+  supervisorUserId: uuid("supervisor_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  shift: text("shift").notNull(),
+  lateReason: text("late_reason"),
+  notes: text("notes"),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("p5m_submissions_schedule_shift_key").on(t.scheduleId, t.shift),
+  index("p5m_submissions_schedule_idx").on(t.scheduleId, t.shift),
+  index("p5m_submissions_supervisor_idx").on(t.supervisorUserId, t.submittedAt),
+  check("p5m_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
+  check("p5m_late_reason_nonblank", sql`${t.lateReason} IS NULL OR length(trim(${t.lateReason})) > 0`),
+]);
+
+export const p5mSubmissionItemsTable = pgTable("p5m_submission_items", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  submissionId: uuid("submission_id").notNull().references(() => p5mSubmissionsTable.id, { onDelete: "cascade" }),
+  scheduleItemId: uuid("schedule_item_id").notNull().references(() => p5mScheduleItemsTable.id, { onDelete: "restrict" }),
+  isCompliant: boolean("is_compliant").notNull(),
+  actualTitle: text("actual_title"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("p5m_submission_items_submission_schedule_item_key").on(t.submissionId, t.scheduleItemId),
+  index("p5m_submission_items_submission_idx").on(t.submissionId),
+  index("p5m_submission_items_schedule_item_id_idx").on(t.scheduleItemId),
+  check("p5m_noncompliant_actual_title", sql`${t.isCompliant} = true OR (${t.actualTitle} IS NOT NULL AND length(trim(${t.actualTitle})) > 0)`),
+]);
+
+export const ftwQuestionnaireVersionsTable = pgTable("ftw_questionnaire_versions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  category: text("category").notNull(),
+  versionNo: integer("version_no").notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  isActive: boolean("is_active").notNull().default(false),
+  effectiveFrom: date("effective_from", { mode: "string" }),
+  createdBy: uuid("created_by").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("ftw_questionnaire_versions_category_version_key").on(t.category, t.versionNo),
+  index("ftw_questionnaire_versions_created_by_idx").on(t.createdBy),
+  check("ftw_questionnaire_category_check", sql`${t.category} IN ('GENERAL','DRIVER','NON_DRIVER')`),
+  check("ftw_questionnaire_version_positive", sql`${t.versionNo} > 0`),
+]);
+
+export const ftwQuestionsTable = pgTable("ftw_questions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  versionId: uuid("version_id").notNull().references(() => ftwQuestionnaireVersionsTable.id, { onDelete: "cascade" }),
+  sequenceNo: integer("sequence_no").notNull(),
+  questionText: text("question_text").notNull(),
+  answerType: text("answer_type").notNull(),
+  isRequired: boolean("is_required").notNull().default(true),
+  helpText: text("help_text"),
+  description: text("description"),
+}, (t) => [
+  unique("ftw_questions_version_sequence_key").on(t.versionId, t.sequenceNo),
+  index("ftw_questions_version_idx").on(t.versionId, t.sequenceNo),
+  check("ftw_questions_sequence_check", sql`${t.sequenceNo} > 0`),
+  check("ftw_questions_answer_type_check", sql`${t.answerType} IN ('BOOLEAN','SINGLE_CHOICE','MULTIPLE_CHOICE','TEXT','NUMBER')`),
+]);
+
+export const ftwQuestionOptionsTable = pgTable("ftw_question_options", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  questionId: uuid("question_id").notNull().references(() => ftwQuestionsTable.id, { onDelete: "cascade" }),
+  sequenceNo: integer("sequence_no").notNull(),
+  optionLabel: text("option_label").notNull(),
+  optionValue: text("option_value").notNull(),
+  score: integer("score").notNull().default(0),
+  requiresNote: boolean("requires_note").notNull().default(false),
+}, (t) => [
+  unique("ftw_question_options_question_sequence_key").on(t.questionId, t.sequenceNo),
+  unique("ftw_question_options_question_value_key").on(t.questionId, t.optionValue),
+]);
+
+export const ftwSubmissionsTable = pgTable("ftw_submissions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  nik: text("nik").notNull().references(() => teamMembersTable.nik, { onUpdate: "cascade", onDelete: "restrict" }),
+  eventDate: date("event_date", { mode: "string" }).notNull(),
+  shift: text("shift").notNull(),
+  category: text("category").notNull(),
+  questionnaireVersionId: uuid("questionnaire_version_id").notNull().references(() => ftwQuestionnaireVersionsTable.id, { onDelete: "restrict" }),
+  questionnaireVersionIds: uuid("questionnaire_version_ids").array().notNull().default(sql`ARRAY[]::uuid[]`),
+  totalScore: integer("total_score").notNull().default(0),
+  fatigueStatus: text("fatigue_status").notNull().default("AMAN_BEKERJA"),
+  scoringSnapshot: jsonb("scoring_snapshot").$type<Record<string, unknown>>().notNull().default({}),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("ftw_submissions_nik_date_shift_key").on(t.nik, t.eventDate, t.shift),
+  index("ftw_submissions_user_history_idx").on(t.userId, t.eventDate),
+  index("ftw_submissions_date_idx").on(t.eventDate, t.shift),
+  index("ftw_submissions_questionnaire_version_id_idx").on(t.questionnaireVersionId),
+  check("ftw_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT')`),
+  check("ftw_submissions_category_check", sql`${t.category} IN ('GENERAL','DRIVER','NON_DRIVER')`),
+]);
+
+export const ftwAnswersTable = pgTable("ftw_answers", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  submissionId: uuid("submission_id").notNull().references(() => ftwSubmissionsTable.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull().references(() => ftwQuestionsTable.id, { onDelete: "restrict" }),
+  answerBoolean: boolean("answer_boolean"),
+  answerText: text("answer_text"),
+  answerNumber: numeric("answer_number"),
+  note: text("note"),
+  selectedOptionIds: uuid("selected_option_ids").array().notNull().default(sql`ARRAY[]::uuid[]`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("ftw_answers_submission_question_key").on(t.submissionId, t.questionId),
+  index("ftw_answers_submission_idx").on(t.submissionId),
+  index("ftw_answers_question_id_idx").on(t.questionId),
+]);

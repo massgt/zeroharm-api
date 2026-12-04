@@ -7,12 +7,16 @@ export const teamMembersTable = pgTable("team_members", {
 	name: text("name").notNull(),
 	department: text("department").notNull(),
 	jabatan: text("jabatan").notNull(),
+	// Explicit application access role sourced from the personnel master data.
+	// Keep nullable during migration; unknown roles must remain Viewer-only.
+	accessRole: text("access_role"),
 	isPjo: boolean("is_pjo").notNull().default(false),
 	isHse: boolean("is_hse").notNull().default(false),
 	isOnLeave: boolean("is_on_leave").notNull().default(false),
 	isActive: boolean("is_active").notNull().default(true),
 
 	isSapParticipant: boolean("is_sap_participant").notNull().default(true),
+	ftwCategory: text("ftw_category").notNull().default("GENERAL"),
 
 	// Shared categories
 	targetTta: integer("target_tta").notNull().default(0),

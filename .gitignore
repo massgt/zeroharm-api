@@ -11,3 +11,7 @@ zeroharm-dev-backup.dump
 node_modules/
 *.tsbuildinfo
 .DS_Store
+.vercel/
+.env
+.env.*
+!.env.example
