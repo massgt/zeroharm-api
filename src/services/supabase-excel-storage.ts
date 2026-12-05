@@ -14,10 +14,30 @@ if (!supabaseServiceRoleKey) {
 	throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured");
 }
 
+const usesNewSecretKey = supabaseServiceRoleKey.startsWith("sb_secret_");
+
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
 	auth: {
 		autoRefreshToken: false,
 		persistSession: false,
+	},
+	global: {
+		fetch: (input, init) => {
+			if (!usesNewSecretKey) {
+				return fetch(input, init);
+			}
+
+			// New-format secret keys are API keys, not JWTs. Keep them in
+			// the apikey header and do not let supabase-js reuse them as
+			// Authorization: Bearer credentials for Storage requests.
+			const headers = new Headers(init?.headers);
+			headers.delete("Authorization");
+
+			return fetch(input, {
+				...init,
+				headers,
+			});
+		},
 	},
 });
 
