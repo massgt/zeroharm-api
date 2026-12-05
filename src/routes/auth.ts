@@ -35,6 +35,12 @@ router.post("/auth/logout", (_req, res): void => {
 });
 
 router.get("/auth/me", async (req, res): Promise<void> => {
+  // Authentication state must never be served from a browser or intermediary cache.
+  res.set({
+    "Cache-Control": "no-store, no-cache, must-revalidate, private",
+    Pragma: "no-cache",
+    Expires: "0",
+  });
   const account = await getAccountSession(req);
   if (!account) {
     res.json({ authenticated: false, role: "viewer" });
