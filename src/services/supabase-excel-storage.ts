@@ -14,6 +14,8 @@ if (!supabaseServiceRoleKey) {
 	throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured");
 }
 
+const supabaseHost = new URL(supabaseUrl).host;
+
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
 	auth: {
 		autoRefreshToken: false,
@@ -76,7 +78,7 @@ export async function createExcelChunkUploadUrl(path: string) {
 			JSON.stringify({
 				scope: "supabase_storage",
 				operation: "create_signed_upload_url",
-				host: new URL(supabaseUrl).host,
+				host: supabaseHost,
 				errorName: error?.name ?? "UnknownError",
 				errorMessage: error?.message ?? String(cause),
 				causeName:
