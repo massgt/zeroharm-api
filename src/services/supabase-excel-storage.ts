@@ -25,9 +25,9 @@ const safeDnsResult = async (operation: () => Promise<unknown>) => {
 			ok: false,
 			name: error?.name,
 			message: error?.message,
-			code: nested.code ?? (error as NodeJS.ErrnoException | undefined)?.code,
-			hostname: nested.hostname ?? (error as NodeJS.ErrnoException | undefined)?.hostname,
-			syscall: nested.syscall ?? (error as NodeJS.ErrnoException | undefined)?.syscall,
+			code: nested.code ?? (error as unknown as Record<string, unknown> | undefined)?.code,
+			hostname: nested.hostname ?? (error as unknown as Record<string, unknown> | undefined)?.hostname,
+			syscall: nested.syscall ?? (error as unknown as Record<string, unknown> | undefined)?.syscall,
 		};
 	}
 };
