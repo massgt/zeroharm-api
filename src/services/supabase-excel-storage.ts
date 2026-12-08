@@ -16,7 +16,27 @@ if (!supabaseServiceRoleKey) {
 
 const supabaseHost = new URL(supabaseUrl).host;
 
+const fetchWithDnsRetry: typeof fetch = async (input, init) => {
+	const maxAttempts = 3;
+	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+		try {
+			return await fetch(input, init);
+		} catch (cause) {
+			const error = cause instanceof Error ? cause : undefined;
+			const nested = error?.cause && typeof error.cause === "object"
+				? (error.cause as Record<string, unknown>)
+				: {};
+			const code = nested.code;
+			const retryable = code === "EBUSY" || code === "EAI_AGAIN";
+			if (!retryable || attempt === maxAttempts) throw cause;
+			await new Promise((resolve) => setTimeout(resolve, attempt * 300));
+		}
+	}
+	throw new Error("Supabase request failed after DNS retries");
+};
+
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey, {
+	global: { fetch: fetchWithDnsRetry },
 	auth: {
 		autoRefreshToken: false,
 		persistSession: false,
