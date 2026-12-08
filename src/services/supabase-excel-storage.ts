@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import fs from "node:fs/promises";
 
 const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabaseServiceRoleKey = process.env.DEBUG_SUPABASE_SERVICE_ROLE_KEY;
 
 const BUCKET_NAME = "excel-uploads";
 
@@ -11,7 +11,7 @@ if (!supabaseUrl) {
 }
 
 if (!supabaseServiceRoleKey) {
-	throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured");
+	throw new Error("DEBUG_SUPABASE_SERVICE_ROLE_KEY is not configured");
 }
 
 const supabaseHost = new URL(supabaseUrl).host;
