@@ -49,19 +49,61 @@ export async function uploadExcelChunk(params: {
 }
 
 export async function createExcelChunkUploadUrl(path: string) {
-	const { data, error } = await supabase.storage
-		.from(BUCKET_NAME)
-		.createSignedUploadUrl(path, {
-			upsert: false,
-		});
+	try {
+		const { data, error } = await supabase.storage
+			.from(BUCKET_NAME)
+			.createSignedUploadUrl(path, {
+				upsert: false,
+			});
 
-	if (error) {
-		throw new Error(
-			`Failed to create signed Excel upload URL: ${error.message}`,
+		if (error) {
+			throw new Error(
+				`Failed to create signed Excel upload URL: ${error.message}`,
+			);
+		}
+
+		return data;
+	} catch (cause) {
+		const error = cause instanceof Error ? cause : undefined;
+		const nestedCause =
+			error?.cause && typeof error.cause === "object"
+				? (error.cause as Record<string, unknown>)
+				: {};
+
+		// Log only network diagnostics. Never log the service-role key,
+		// signed URL, upload path, or request headers.
+		console.error(
+			JSON.stringify({
+				scope: "supabase_storage",
+				operation: "create_signed_upload_url",
+				host: new URL(supabaseUrl).host,
+				errorName: error?.name ?? "UnknownError",
+				errorMessage: error?.message ?? String(cause),
+				causeName:
+					typeof nestedCause.name === "string"
+						? nestedCause.name
+						: undefined,
+				causeCode:
+					typeof nestedCause.code === "string"
+						? nestedCause.code
+						: undefined,
+				causeMessage:
+					typeof nestedCause.message === "string"
+						? nestedCause.message
+						: undefined,
+				causeHostname:
+					typeof nestedCause.hostname === "string"
+						? nestedCause.hostname
+						: undefined,
+				causeSyscall:
+					typeof nestedCause.syscall === "string"
+						? nestedCause.syscall
+						: undefined,
+			}),
 		);
-	}
 
-	return data;
+		throw cause;
+	}
 }
 
 export async function downloadExcelChunk(path: string): Promise<Buffer> {
