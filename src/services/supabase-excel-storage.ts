@@ -51,59 +51,79 @@ export async function uploadExcelChunk(params: {
 }
 
 export async function createExcelChunkUploadUrl(path: string) {
+	let probeStatus: number | undefined;
+	let probeError: Record<string, unknown> | undefined;
+
+	// Independent unauthenticated reachability check; never log credentials,
+	// response bodies, request headers, signed URLs, or upload paths.
+	try {
+		const response = await fetch(`${supabaseUrl}/storage/v1/`, {
+			method: "GET",
+			signal: AbortSignal.timeout(5000),
+		});
+		probeStatus = response.status;
+		await response.body?.cancel();
+	} catch (cause) {
+		const probe = cause instanceof Error ? cause : undefined;
+		const nested = probe?.cause && typeof probe.cause === "object"
+			? (probe.cause as Record<string, unknown>)
+			: {};
+		probeError = {
+			name: probe?.name,
+			message: probe?.message,
+			causeCode: nested.code,
+			causeMessage: nested.message,
+			causeHostname: nested.hostname,
+			causeSyscall: nested.syscall,
+		};
+	}
+
 	try {
 		const { data, error } = await supabase.storage
 			.from(BUCKET_NAME)
-			.createSignedUploadUrl(path, {
-				upsert: false,
-			});
+			.createSignedUploadUrl(path, { upsert: false });
 
 		if (error) {
-			throw new Error(
-				`Failed to create signed Excel upload URL: ${error.message}`,
-			);
+			const storageError = error as unknown as Record<string, unknown>;
+			const nested = storageError.cause && typeof storageError.cause === "object"
+				? (storageError.cause as Record<string, unknown>)
+				: {};
+			console.error(JSON.stringify({
+				scope: "supabase_storage",
+				operation: "sdk_signed_upload_error",
+				host: supabaseHost,
+				probeStatus,
+				probeError,
+				storageErrorName: storageError.name,
+				storageErrorMessage: storageError.message,
+				causeCode: nested.code,
+				causeMessage: nested.message,
+				causeHostname: nested.hostname,
+				causeSyscall: nested.syscall,
+			}));
+			throw new Error(`Failed to create signed Excel upload URL: ${error.message}`);
 		}
 
 		return data;
 	} catch (cause) {
 		const error = cause instanceof Error ? cause : undefined;
-		const nestedCause =
-			error?.cause && typeof error.cause === "object"
-				? (error.cause as Record<string, unknown>)
-				: {};
-
-		// Log only network diagnostics. Never log the service-role key,
-		// signed URL, upload path, or request headers.
-		console.error(
-			JSON.stringify({
-				scope: "supabase_storage",
-				operation: "create_signed_upload_url",
-				host: supabaseHost,
-				errorName: error?.name ?? "UnknownError",
-				errorMessage: error?.message ?? String(cause),
-				causeName:
-					typeof nestedCause.name === "string"
-						? nestedCause.name
-						: undefined,
-				causeCode:
-					typeof nestedCause.code === "string"
-						? nestedCause.code
-						: undefined,
-				causeMessage:
-					typeof nestedCause.message === "string"
-						? nestedCause.message
-						: undefined,
-				causeHostname:
-					typeof nestedCause.hostname === "string"
-						? nestedCause.hostname
-						: undefined,
-				causeSyscall:
-					typeof nestedCause.syscall === "string"
-						? nestedCause.syscall
-						: undefined,
-			}),
-		);
-
+		const nested = error?.cause && typeof error.cause === "object"
+			? (error.cause as Record<string, unknown>)
+			: {};
+		console.error(JSON.stringify({
+			scope: "supabase_storage",
+			operation: "create_signed_upload_url",
+			host: supabaseHost,
+			probeStatus,
+			probeError,
+			errorName: error?.name ?? "UnknownError",
+			errorMessage: error?.message ?? String(cause),
+			causeName: nested.name,
+			causeCode: nested.code,
+			causeMessage: nested.message,
+			causeHostname: nested.hostname,
+			causeSyscall: nested.syscall,
+		}));
 		throw cause;
 	}
 }
