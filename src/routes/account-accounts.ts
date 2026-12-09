@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { count, eq } from "drizzle-orm";
 import {
   db, pool, userAccountsTable, auditLogsTable, teamMembersTable,
@@ -281,17 +281,20 @@ router.post("/accounts/:id/reset-password", requireAccountRoles("admin"), async 
   if (account.id === actor.id) {
     res.status(403).json({ error: "Anda tidak dapat mereset password akun sendiri melalui menu ini." }); return;
   }
-  // Admin may reset another admin account; self-reset is always prohibited.
-  const temporaryPassword = randomBytes(18).toString("base64url");
+  // Password reset uses the linked personnel NIK as a one-time default password.
+  // The account is forced to change it immediately after the next successful login.
+  if (!account.nik) {
+    res.status(400).json({ error: "Akun ini belum terhubung dengan NIK karyawan." }); return;
+  }
   const resetAt = new Date();
   await db.update(userAccountsTable).set({
-    passwordHash: hashAccountPassword(temporaryPassword), mustChangePassword: true, updatedAt: resetAt,
+    passwordHash: hashAccountPassword(account.nik), mustChangePassword: true, updatedAt: resetAt,
   }).where(eq(userAccountsTable.id, account.id));
   await db.insert(auditLogsTable).values({
     actorUserId: actor.id, action: "reset_password", entityType: "user_account",
     entityId: account.id, details: { nik: account.nik, role: account.role, mustChangePassword: true },
   });
-  res.json({ reset: true, temporaryPassword, mustChangePassword: true });
+  res.json({ reset: true, mustChangePassword: true });
 });
 router.get("/accounts", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
   const accounts = await db.select({
