@@ -4,8 +4,10 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL 
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
+  reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
+import { isWithinReportDeadline } from "../lib/report-deadlines.js";
 
 const router: IRouter = Router();
 const monitoringRoles = ["admin", "pjo", "supervisor"] as const;
@@ -514,10 +516,37 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
     res.status(400).json({ error: "Periksa kembali status dan aktivitas aktual setiap item" }); return;
   }
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" });
+  const actor = res.locals.account as AccountSession;
   if (schedule.scheduleDate < today && !lateReason) {
     res.status(400).json({ error: "Alasan keterlambatan wajib diisi untuk laporan tanggal sebelumnya" }); return;
   }
-  const actor = res.locals.account as AccountSession;
+  const lateRequestId = typeof req.body?.lateRequestId === "string" ? req.body.lateRequestId : null;
+  if (!isWithinReportDeadline(schedule.scheduleDate, shift)) {
+    if (actor.role !== "supervisor" || !lateRequestId) {
+      res.status(403).json({ code: "LATE_PERMISSION_REQUIRED", error: "Batas H+2 WITA telah lewat. Pengawas harus memiliki izin keterlambatan yang disetujui HSE/Admin." }); return;
+    }
+    const [lateRequest] = await db.select().from(reportLateRequestsTable).where(and(
+      eq(reportLateRequestsTable.id, lateRequestId),
+      eq(reportLateRequestsTable.reportType, "P5M"),
+      eq(reportLateRequestsTable.userId, actor.id),
+      eq(reportLateRequestsTable.eventDate, schedule.scheduleDate),
+      eq(reportLateRequestsTable.shift, shift),
+      eq(reportLateRequestsTable.status, "APPROVED"),
+    )).limit(1);
+    if (!lateRequest) {
+      res.status(403).json({ code: "LATE_PERMISSION_NOT_APPROVED", error: "Izin keterlambatan P5M belum disetujui atau tidak sesuai dengan tanggal dan shift." }); return;
+    }
+  } else if (lateRequestId) {
+    res.status(400).json({ error: "Izin keterlambatan tidak diperlukan sebelum batas H+2." }); return;
+  }
+  const requestedCoverage = Array.isArray(req.body?.approvalCoverage)
+    ? req.body.approvalCoverage.filter((value: unknown): value is string => typeof value === "string")
+    : [shift];
+  const allowedCoverage = shift === "DAY" ? ["DAY", "MOBILE"] : [shift];
+  const approvalCoverage = [...new Set(requestedCoverage)];
+  if (approvalCoverage.length === 0 || approvalCoverage.some(value => !allowedCoverage.includes(value))) {
+    res.status(400).json({ error: "Cakupan approval FTW tidak valid untuk shift P5M ini" }); return;
+  }
   const getExistingLock = async () => {
     const [existing] = await db.select({
       nik: userAccountsTable.nik, supervisorName: teamMembersTable.name,
@@ -546,8 +575,23 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
   try {
     const result = await db.transaction(async tx => {
       const [submission] = await tx.insert(p5mSubmissionsTable).values({
-        scheduleId, supervisorUserId: actor.id, shift, lateReason: lateReason || null, notes,
+        scheduleId, supervisorUserId: actor.id, shift, lateReason: lateReason || null, lateRequestId, notes,
       }).returning();
+      if (actor.role === "supervisor") {
+        for (const coverageShift of approvalCoverage) {
+          await tx.insert(ftwApprovalAssignmentsTable).values({
+            eventDate: schedule.scheduleDate, shift: coverageShift,
+            supervisorUserId: actor.id, p5mSubmissionId: submission.id, assignedBy: actor.id,
+          });
+          await tx.update(ftwSubmissionsTable).set({
+            approvalStatus: "PENDING", assignedSupervisorUserId: actor.id,
+          }).where(and(
+            eq(ftwSubmissionsTable.eventDate, schedule.scheduleDate),
+            eq(ftwSubmissionsTable.shift, coverageShift),
+            eq(ftwSubmissionsTable.approvalStatus, "QUEUED"),
+          ));
+        }
+      }
       const responseItems = await tx.insert(p5mSubmissionItemsTable).values(
         normalized.map((item: { scheduleItemId: string; isCompliant: boolean; actualTitle: string | null; notes: string | null }) => ({ ...item, submissionId: submission.id })),
       ).returning();
