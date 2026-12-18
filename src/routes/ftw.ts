@@ -497,7 +497,7 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
   const paginated = req.query.paginated === "true" || req.query.page !== undefined || req.query.pageSize !== undefined;
   if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
-      (from && to && from > to) || (shift && !["DAY", "NIGHT"].includes(shift)) ||
+      (from && to && from > to) || (shift && !["DAY", "NIGHT", "MOBILE"].includes(shift)) ||
       (status && !["AMAN_BEKERJA", "PENGAWASAN_PRIBADI", "PENGAWASAN_PENGAWAS", "TIDAK_DAPAT_BEKERJA"].includes(status))) {
     res.status(400).json({ error: "Parameter filter riwayat FTW tidak valid" }); return;
   }
@@ -578,7 +578,7 @@ router.get("/ftw/history/export", requireAccountRoles(...readRoles), async (req,
   const status = typeof req.query.status === "string" ? req.query.status : undefined;
   const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
   if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
-      (from && to && from > to) || (shift && !["DAY", "NIGHT"].includes(shift)) ||
+      (from && to && from > to) || (shift && !["DAY", "NIGHT", "MOBILE"].includes(shift)) ||
       (status && !["AMAN_BEKERJA", "PENGAWASAN_PRIBADI", "PENGAWASAN_PENGAWAS", "TIDAK_DAPAT_BEKERJA"].includes(status))) {
     res.status(400).json({ error: "Parameter filter export FTW tidak valid" }); return;
   }
@@ -649,7 +649,7 @@ router.get("/ftw/history/export", requireAccountRoles(...readRoles), async (req,
     const reportAnswers = answers.filter(answer => answer.submissionId === report.id);
     const base = {
       date: report.eventDate,
-      shift: report.shift === "DAY" ? "Day Shift" : "Night Shift",
+      shift: report.shift === "DAY" ? "Shift 1" : report.shift === "NIGHT" ? "Shift 2" : "Tim Mobile",
       nik: report.nik,
       name: report.name ?? "Nama tidak ditemukan",
       jabatan: report.jabatan ?? "—",
