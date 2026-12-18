@@ -43,7 +43,7 @@ CREATE INDEX IF NOT EXISTS ftw_approval_assignments_supervisor_idx
 
 ALTER TABLE public.ftw_submissions
   ADD COLUMN IF NOT EXISTS approval_status text NOT NULL DEFAULT 'PENDING'
-    CHECK (approval_status IN ('QUEUED','PENDING','APPROVED','REJECTED')),
+    CHECK (approval_status IN ('QUEUED','PENDING','APPROVED','REJECTED','LEGACY')),
   ADD COLUMN IF NOT EXISTS assigned_supervisor_user_id uuid
     REFERENCES public.user_accounts(id) ON DELETE RESTRICT,
   ADD COLUMN IF NOT EXISTS approved_by_user_id uuid
@@ -52,6 +52,15 @@ ALTER TABLE public.ftw_submissions
   ADD COLUMN IF NOT EXISTS approval_note text,
   ADD COLUMN IF NOT EXISTS late_request_id uuid
     REFERENCES public.report_late_requests(id) ON DELETE RESTRICT;
+
+-- Historical FTW records predate the approval workflow. Keep them out of the
+-- new approval queue without fabricating an approver or approval timestamp.
+UPDATE public.ftw_submissions
+SET approval_status = 'LEGACY'
+WHERE approval_status = 'PENDING'
+  AND assigned_supervisor_user_id IS NULL
+  AND approved_by_user_id IS NULL
+  AND approved_at IS NULL;
 
 ALTER TABLE public.p5m_submissions
   ADD COLUMN IF NOT EXISTS late_request_id uuid
