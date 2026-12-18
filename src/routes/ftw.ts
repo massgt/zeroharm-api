@@ -4,8 +4,10 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
   ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
+  reportLateRequestsTable, ftwApprovalAssignmentsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
+import { getReportDeadlineWita, isWithinReportDeadline } from "../lib/report-deadlines.js";
 
 const router: IRouter = Router();
 const readRoles = ["admin", "pjo", "supervisor", "worker"] as const;
@@ -180,9 +182,36 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
   }
   const eventDate = typeof req.body?.eventDate === "string" ? req.body.eventDate : "";
   const shift = req.body?.shift;
+  const lateRequestId = typeof req.body?.lateRequestId === "string" ? req.body.lateRequestId : null;
   const answers = Array.isArray(req.body?.answers) ? req.body.answers as AnswerInput[] : [];
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !["DAY", "NIGHT"].includes(shift) || answers.length === 0 || answers.length > 100) {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift) || answers.length === 0 || answers.length > 100) {
     res.status(400).json({ error: "Tanggal, shift, atau jawaban FTW tidak valid" });
+    return;
+  }
+  const deadline = getReportDeadlineWita(eventDate, shift);
+  if (!deadline) {
+    res.status(400).json({ error: "Tanggal FTW tidak valid" });
+    return;
+  }
+  if (!isWithinReportDeadline(eventDate, shift)) {
+    if (!lateRequestId) {
+      res.status(403).json({ code: "LATE_PERMISSION_REQUIRED", error: "Batas H+2 WITA telah lewat. Ajukan izin keterlambatan kepada HSE/Admin terlebih dahulu." });
+      return;
+    }
+    const [lateRequest] = await db.select().from(reportLateRequestsTable).where(and(
+      eq(reportLateRequestsTable.id, lateRequestId),
+      eq(reportLateRequestsTable.reportType, "FTW"),
+      eq(reportLateRequestsTable.userId, actor.id),
+      eq(reportLateRequestsTable.eventDate, eventDate),
+      eq(reportLateRequestsTable.shift, shift),
+      eq(reportLateRequestsTable.status, "APPROVED"),
+    )).limit(1);
+    if (!lateRequest) {
+      res.status(403).json({ code: "LATE_PERMISSION_NOT_APPROVED", error: "Izin keterlambatan FTW belum disetujui atau tidak sesuai dengan tanggal dan shift." });
+      return;
+    }
+  } else if (lateRequestId) {
+    res.status(400).json({ error: "Izin keterlambatan tidak diperlukan sebelum batas H+2." });
     return;
   }
   const [member] = await db.select({
@@ -267,10 +296,17 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     const fatigueStatus = totalScore === 0 ? "AMAN_BEKERJA" : totalScore <= 4 ? "PENGAWASAN_PRIBADI" : totalScore <= 8 ? "PENGAWASAN_PENGAWAS" : "TIDAK_DAPAT_BEKERJA";
     const scoringSnapshot = { versionIds, versionId: version.id, versionNo: version.versionNo, totalScore, fatigueStatus, answers: normalized.map(answer => ({ questionId: answer.questionId, selectedOptionIds: answer.selectedOptionIds, score: answer.selectedOptionIds.reduce((sum, id) => sum + (scoreByOption.get(id) ?? 0), 0) })) };
     const result = await db.transaction(async (tx) => {
+      const [assignment] = await tx.select().from(ftwApprovalAssignmentsTable).where(and(
+        eq(ftwApprovalAssignmentsTable.eventDate, eventDate),
+        eq(ftwApprovalAssignmentsTable.shift, shift),
+      )).limit(1);
       const [submission] = await tx.insert(ftwSubmissionsTable).values({
         userId: actor.id, nik: member.nik, eventDate, shift,
         category: "GENERAL", questionnaireVersionId: version.id, questionnaireVersionIds: versionIds,
         totalScore, fatigueStatus, scoringSnapshot,
+        approvalStatus: assignment ? "PENDING" : "QUEUED",
+        assignedSupervisorUserId: assignment?.supervisorUserId ?? null,
+        lateRequestId,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
         normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
