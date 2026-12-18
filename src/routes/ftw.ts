@@ -384,7 +384,7 @@ router.get("/ftw/history/export", requireAccountRoles(...readRoles), async (req,
   const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
   const status = typeof req.query.status === "string" ? req.query.status : undefined;
   const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
-  if ((from && !/^\\d{4}-\\d{2}-\\d{2}$/.test(from)) || (to && !/^\\d{4}-\\d{2}-\\d{2}$/.test(to)) ||
+  if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
       (from && to && from > to) || (shift && !["DAY", "NIGHT"].includes(shift)) ||
       (status && !["AMAN_BEKERJA", "PENGAWASAN_PRIBADI", "PENGAWASAN_PENGAWAS", "TIDAK_DAPAT_BEKERJA"].includes(status))) {
     res.status(400).json({ error: "Parameter filter export FTW tidak valid" }); return;
