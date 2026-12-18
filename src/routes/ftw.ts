@@ -75,7 +75,6 @@ router.get("/ftw/late-requests", requireAccountRoles("admin", "pjo"), async (req
   const filters = [];
   if (status) filters.push(eq(reportLateRequestsTable.status, status));
   if (type) filters.push(eq(reportLateRequestsTable.reportType, type));
-  if (actor.role === "pjo") filters.push(eq(reportLateRequestsTable.userId, actor.id));
   const rows = await db.select().from(reportLateRequestsTable)
     .where(filters.length ? and(...filters) : undefined)
     .orderBy(desc(reportLateRequestsTable.createdAt)).limit(500);
@@ -343,6 +342,10 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     return;
   }
   const deadline = getReportDeadlineWita(eventDate, shift);
+  const todayWita = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" });
+  if (eventDate > todayWita) {
+    res.status(400).json({ error: "Tanggal FTW tidak boleh di masa depan" }); return;
+  }
   if (!deadline) {
     res.status(400).json({ error: "Tanggal FTW tidak valid" });
     return;
