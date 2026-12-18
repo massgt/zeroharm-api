@@ -205,7 +205,7 @@ export const ftwSubmissionsTable = pgTable("ftw_submissions", {
   index("ftw_submissions_questionnaire_version_id_idx").on(t.questionnaireVersionId),
   index("ftw_submissions_approval_queue_idx").on(t.approvalStatus, t.eventDate, t.shift),
   index("ftw_submissions_assigned_supervisor_idx").on(t.assignedSupervisorUserId, t.approvalStatus, t.submittedAt),
-  check("ftw_submissions_approval_status_check", sql`${t.approvalStatus} IN ('QUEUED','PENDING','APPROVED','REJECTED')`),
+  check("ftw_submissions_approval_status_check", sql`${t.approvalStatus} IN ('QUEUED','PENDING','APPROVED','REJECTED','LEGACY')`),
   check("ftw_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
   check("ftw_submissions_category_check", sql`${t.category} IN ('GENERAL','DRIVER','NON_DRIVER')`),
 ]);
