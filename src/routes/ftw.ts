@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import ExcelJS from "exceljs";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle-orm";
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
@@ -369,6 +370,121 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   }));
   if (pagination && summary) { res.json({ data, ...pagination, summary }); return; }
   res.json(data);
+});
+
+
+router.get("/ftw/history/export", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
+  if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
+    res.status(403).json({ error: "Anda hanya dapat mengekspor riwayat FTW milik sendiri" }); return;
+  }
+  const from = typeof req.query.from === "string" ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" ? req.query.to : undefined;
+  const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
+  if ((from && !/^\\d{4}-\\d{2}-\\d{2}$/.test(from)) || (to && !/^\\d{4}-\\d{2}-\\d{2}$/.test(to)) ||
+      (from && to && from > to) || (shift && !["DAY", "NIGHT"].includes(shift)) ||
+      (status && !["AMAN_BEKERJA", "PENGAWASAN_PRIBADI", "PENGAWASAN_PENGAWAS", "TIDAK_DAPAT_BEKERJA"].includes(status))) {
+    res.status(400).json({ error: "Parameter filter export FTW tidak valid" }); return;
+  }
+  const canMonitorAll = monitorRoles.includes(actor.role as typeof monitorRoles[number]);
+  const conditions = canMonitorAll
+    ? (requestedNik ? [eq(ftwSubmissionsTable.nik, requestedNik)] : [])
+    : [eq(ftwSubmissionsTable.userId, actor.id)];
+  if (from) conditions.push(gte(ftwSubmissionsTable.eventDate, from));
+  if (to) conditions.push(lte(ftwSubmissionsTable.eventDate, to));
+  if (shift) conditions.push(eq(ftwSubmissionsTable.shift, shift));
+  if (status) conditions.push(eq(ftwSubmissionsTable.fatigueStatus, status));
+  if (search) {
+    const pattern = "%" + search + "%";
+    conditions.push(or(ilike(ftwSubmissionsTable.nik, pattern), ilike(teamMembersTable.name, pattern),
+      ilike(teamMembersTable.jabatan, pattern), ilike(teamMembersTable.department, pattern),
+      ilike(ftwSubmissionsTable.fatigueStatus, pattern), ilike(ftwSubmissionsTable.category, pattern))!);
+  }
+  const rows = await db.select({
+    id: ftwSubmissionsTable.id, nik: ftwSubmissionsTable.nik, eventDate: ftwSubmissionsTable.eventDate,
+    shift: ftwSubmissionsTable.shift, category: ftwSubmissionsTable.category,
+    submittedAt: ftwSubmissionsTable.submittedAt, totalScore: ftwSubmissionsTable.totalScore,
+    fatigueStatus: ftwSubmissionsTable.fatigueStatus, name: teamMembersTable.name,
+    jabatan: teamMembersTable.jabatan, department: teamMembersTable.department,
+  }).from(ftwSubmissionsTable)
+    .leftJoin(teamMembersTable, eq(teamMembersTable.nik, ftwSubmissionsTable.nik))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt))
+    .limit(10000);
+  const ids = rows.map(row => row.id);
+  const answers = ids.length ? await db.select().from(ftwAnswersTable)
+    .where(inArray(ftwAnswersTable.submissionId, ids)) : [];
+  const questionIds = [...new Set(answers.map(answer => answer.questionId))];
+  const questions = questionIds.length ? await db.select({
+    id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText,
+  }).from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds)) : [];
+  const optionIds = [...new Set(answers.flatMap(answer => answer.selectedOptionIds ?? []))];
+  const options = optionIds.length ? await db.select({
+    id: ftwQuestionOptionsTable.id, optionLabel: ftwQuestionOptionsTable.optionLabel,
+  }).from(ftwQuestionOptionsTable).where(inArray(ftwQuestionOptionsTable.id, optionIds)) : [];
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Zero Harm 2.0 - PT Minergo Visi Maxima";
+  workbook.created = new Date();
+  const sheet = workbook.addWorksheet("Riwayat FTW", { views: [{ state: "frozen", ySplit: 1 }] });
+  sheet.columns = [
+    { header: "Tanggal Pemeriksaan", key: "date", width: 18 },
+    { header: "Shift", key: "shift", width: 14 },
+    { header: "NIK", key: "nik", width: 18 },
+    { header: "Nama Personel", key: "name", width: 28 },
+    { header: "Jabatan", key: "jabatan", width: 24 },
+    { header: "Departemen", key: "department", width: 22 },
+    { header: "Kategori", key: "category", width: 16 },
+    { header: "Total Score", key: "score", width: 14 },
+    { header: "Status", key: "status", width: 26 },
+    { header: "Waktu Submit", key: "submittedAt", width: 22 },
+    { header: "Pertanyaan", key: "question", width: 48 },
+    { header: "Jawaban", key: "answer", width: 36 },
+    { header: "Catatan Jawaban", key: "note", width: 36 },
+  ];
+  sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+  sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF17365D" } };
+  const formatAnswer = (answer: typeof answers[number]) => {
+    if (answer.answerBoolean !== null) return answer.answerBoolean ? "Ya" : "Tidak";
+    if (answer.answerText !== null) return answer.answerText;
+    if (answer.answerNumber !== null) return answer.answerNumber;
+    return (answer.selectedOptionIds ?? []).map(id => options.find(option => option.id === id)?.optionLabel ?? id).join(", ") || "—";
+  };
+  for (const report of rows) {
+    const reportAnswers = answers.filter(answer => answer.submissionId === report.id);
+    const base = {
+      date: report.eventDate,
+      shift: report.shift === "DAY" ? "Day Shift" : "Night Shift",
+      nik: report.nik,
+      name: report.name ?? "Nama tidak ditemukan",
+      jabatan: report.jabatan ?? "—",
+      department: report.department ?? "—",
+      category: report.category === "NON_DRIVER" ? "Non-Driver" : report.category === "DRIVER" ? "Driver" : "General",
+      score: report.totalScore,
+      status: report.fatigueStatus,
+      submittedAt: new Date(report.submittedAt).toLocaleString("id-ID", { timeZone: "Asia/Makassar" }),
+    };
+    if (!reportAnswers.length) sheet.addRow({ ...base, question: "—", answer: "—", note: "" });
+    for (const answer of reportAnswers) {
+      sheet.addRow({
+        ...base,
+        question: questions.find(question => question.id === answer.questionId)?.questionText ?? "Pertanyaan tidak ditemukan",
+        answer: formatAnswer(answer),
+        note: answer.note ?? "",
+      });
+    }
+  }
+  sheet.autoFilter = { from: "A1", to: "M1" };
+  sheet.eachRow((row, rowNumber) => {
+    if (rowNumber > 1) row.alignment = { vertical: "top", wrapText: true };
+  });
+  const buffer = await workbook.xlsx.writeBuffer();
+  const fileDate = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", `attachment; filename="Riwayat_FTW_${fileDate}.xlsx"`);
+  res.status(200).send(Buffer.from(buffer));
 });
 
 export default router;
