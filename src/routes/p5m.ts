@@ -383,7 +383,7 @@ router.post("/p5m/schedules/import/progress", requireAccountRoles(...scheduleMan
     notes: typeof row?.notes === "string" ? row.notes.trim() : null,
     activityTitle: typeof row?.activityTitle === "string" ? row.activityTitle.trim() : "",
   }));
-  if (normalizedRows.some((row: any) => !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.scheduleDate) || !row.activityTitle || row.activityTitle.length > 240) ||
+  if (normalizedRows.some((row: any) => !/^\d{4}-\d{2}-\d{2}$/.test(row.scheduleDate) || !row.activityTitle || row.activityTitle.length > 240) ||
       new Set(normalizedRows.map((row: any) => row.scheduleDate)).size !== normalizedRows.length) {
     res.status(400).json({ error: "Pastikan setiap tanggal unik, valid, dan memiliki satu judul tema" }); return;
   }
@@ -393,7 +393,7 @@ router.post("/p5m/schedules/import/progress", requireAccountRoles(...scheduleMan
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders();
-  const sendProgress = (payload: Record<string, unknown>) => res.write(JSON.stringify(payload) + "\\n");
+  const sendProgress = (payload: Record<string, unknown>) => res.write(JSON.stringify(payload) + "\n");
   const actor = res.locals.account as AccountSession;
   sendProgress({ type: "progress", phase: "processing", processed: 0, total: normalizedRows.length, created: 0, updated: 0, skipped: 0 });
 
