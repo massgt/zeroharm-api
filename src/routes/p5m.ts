@@ -374,6 +374,63 @@ router.put("/p5m/schedules/:id", requireAccountRoles(...scheduleManagerRoles), a
   }
 });
 
+router.post("/p5m/schedules/import/progress", requireAccountRoles(...scheduleManagerRoles), async (req, res): Promise<void> => {
+  const rows = Array.isArray(req.body?.schedules) ? req.body.schedules : [];
+  if (!rows.length || rows.length > 500) { res.status(400).json({ error: "Data import kosong atau melebihi 500 tanggal" }); return; }
+  const normalizedRows = rows.map((row: any) => ({
+    scheduleDate: typeof row?.scheduleDate === "string" ? row.scheduleDate : "",
+    title: typeof row?.title === "string" && row.title.trim() ? row.title.trim() : "Jadwal P5M",
+    notes: typeof row?.notes === "string" ? row.notes.trim() : null,
+    activityTitle: typeof row?.activityTitle === "string" ? row.activityTitle.trim() : "",
+  }));
+  if (normalizedRows.some((row: any) => !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.scheduleDate) || !row.activityTitle || row.activityTitle.length > 240) ||
+      new Set(normalizedRows.map((row: any) => row.scheduleDate)).size !== normalizedRows.length) {
+    res.status(400).json({ error: "Pastikan setiap tanggal unik, valid, dan memiliki satu judul tema" }); return;
+  }
+
+  res.status(200);
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+  const sendProgress = (payload: Record<string, unknown>) => res.write(JSON.stringify(payload) + "\\n");
+  const actor = res.locals.account as AccountSession;
+  sendProgress({ type: "progress", phase: "processing", processed: 0, total: normalizedRows.length, created: 0, updated: 0, skipped: 0 });
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      let created = 0; let updated = 0; let skipped = 0;
+      for (let index = 0; index < normalizedRows.length; index++) {
+        const row = normalizedRows[index]!;
+        const [existing] = await tx.select().from(p5mSchedulesTable).where(eq(p5mSchedulesTable.scheduleDate, row.scheduleDate)).limit(1);
+        if (existing) {
+          const [reports] = await tx.select({ id: p5mSubmissionsTable.id }).from(p5mSubmissionsTable).where(eq(p5mSubmissionsTable.scheduleId, existing.id)).limit(1);
+          if (reports) { skipped++; }
+          else {
+            await tx.update(p5mSchedulesTable).set({ title: row.title, notes: row.notes, status: "published", updatedAt: new Date() }).where(eq(p5mSchedulesTable.id, existing.id));
+            await tx.delete(p5mScheduleItemsTable).where(eq(p5mScheduleItemsTable.scheduleId, existing.id));
+            await tx.insert(p5mScheduleItemsTable).values({ scheduleId: existing.id, sequenceNo: 1, activityTitle: row.activityTitle });
+            updated++;
+          }
+        } else {
+          const [schedule] = await tx.insert(p5mSchedulesTable).values({ scheduleDate: row.scheduleDate, title: row.title, notes: row.notes, status: "published", createdBy: actor.id }).returning();
+          await tx.insert(p5mScheduleItemsTable).values({ scheduleId: schedule.id, sequenceNo: 1, activityTitle: row.activityTitle });
+          created++;
+        }
+        sendProgress({ type: "progress", phase: "processing", processed: index + 1, total: normalizedRows.length, created, updated, skipped });
+      }
+      await tx.insert(auditLogsTable).values({ actorUserId: actor.id, action: "import", entityType: "p5m_schedule", details: { total: normalizedRows.length, created, updated, skipped } });
+      return { total: normalizedRows.length, created, updated, skipped };
+    });
+    sendProgress({ type: "complete", ...result });
+  } catch (error) {
+    req.log?.error({ err: error }, "P5M schedule progress import failed");
+    sendProgress({ type: "error", error: "Import jadwal P5M gagal diproses. Tidak ada perubahan yang disimpan." });
+  } finally {
+    res.end();
+  }
+});
+
 router.post("/p5m/schedules/import", requireAccountRoles(...scheduleManagerRoles), async (req, res): Promise<void> => {
   const rows = Array.isArray(req.body?.schedules) ? req.body.schedules : [];
   if (!rows.length || rows.length > 500) { res.status(400).json({ error: "Data import kosong atau melebihi 500 tanggal" }); return; }
