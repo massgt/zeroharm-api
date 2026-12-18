@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle-orm";
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
   ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
@@ -291,50 +291,84 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   const actor = res.locals.account as AccountSession;
   const requestedNik = typeof req.query.nik === "string" ? req.query.nik : undefined;
   if (actor.role === "worker" && requestedNik && requestedNik !== actor.nik) {
-    res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" });
-    return;
+    res.status(403).json({ error: "Anda hanya dapat melihat riwayat FTW milik sendiri" }); return;
   }
   if (actor.role !== "worker" && requestedNik && !monitorRoles.includes(actor.role as typeof monitorRoles[number])) {
-    res.status(403).json({ error: "Insufficient permissions" });
-    return;
+    res.status(403).json({ error: "Insufficient permissions" }); return;
+  }
+  const from = typeof req.query.from === "string" ? req.query.from : undefined;
+  const to = typeof req.query.to === "string" ? req.query.to : undefined;
+  const shift = typeof req.query.shift === "string" ? req.query.shift : undefined;
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  const paginated = req.query.paginated === "true" || req.query.page !== undefined || req.query.pageSize !== undefined;
+  if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
+      (from && to && from > to) || (shift && !["DAY", "NIGHT"].includes(shift)) ||
+      (status && !["AMAN_BEKERJA", "PENGAWASAN_PRIBADI", "PENGAWASAN_PENGAWAS", "TIDAK_DAPAT_BEKERJA"].includes(status))) {
+    res.status(400).json({ error: "Parameter filter riwayat FTW tidak valid" }); return;
   }
   const canMonitorAll = monitorRoles.includes(actor.role as typeof monitorRoles[number]);
-  const filters = canMonitorAll
-    ? (requestedNik ? [eq(ftwSubmissionsTable.nik, requestedNik)] : [])
-    : [eq(ftwSubmissionsTable.userId, actor.id)];
-  const submissions = await db.select().from(ftwSubmissionsTable)
-    .where(filters.length ? and(...filters) : undefined)
-    .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt))
-    .limit(200);
+  const filters = canMonitorAll ? (requestedNik ? [eq(ftwSubmissionsTable.nik, requestedNik)] : []) : [eq(ftwSubmissionsTable.userId, actor.id)];
+  if (from) filters.push(gte(ftwSubmissionsTable.eventDate, from));
+  if (to) filters.push(lte(ftwSubmissionsTable.eventDate, to));
+  if (shift) filters.push(eq(ftwSubmissionsTable.shift, shift));
+  if (status) filters.push(eq(ftwSubmissionsTable.fatigueStatus, status));
+  if (search) {
+    const pattern = "%" + search + "%";
+    filters.push(or(ilike(ftwSubmissionsTable.nik, pattern), ilike(teamMembersTable.name, pattern), ilike(teamMembersTable.jabatan, pattern), ilike(teamMembersTable.department, pattern), ilike(ftwSubmissionsTable.fatigueStatus, pattern), ilike(ftwSubmissionsTable.category, pattern))!);
+  }
+  const whereClause = filters.length ? and(...filters) : undefined;
+  let submissions: typeof ftwSubmissionsTable.$inferSelect[];
+  let pagination: { total: number; page: number; pageSize: number; totalPages: number } | null = null;
+  let summary: { total: number; dayCount: number; nightCount: number; safeCount: number; personalCount: number; supervisorCount: number; unfitCount: number } | null = null;
+  if (paginated) {
+    const rawPage = Number.parseInt(String(req.query.page ?? "1"), 10);
+    const rawSize = Number.parseInt(String(req.query.pageSize ?? "10"), 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const pageSize = Number.isFinite(rawSize) ? Math.min(100, Math.max(1, rawSize)) : 10;
+    const [totalRow] = await db.select({ value: count() }).from(ftwSubmissionsTable).leftJoin(teamMembersTable, eq(teamMembersTable.nik, ftwSubmissionsTable.nik)).where(whereClause);
+    const total = totalRow?.value ?? 0;
+    const pageRows = await db.select({ id: ftwSubmissionsTable.id }).from(ftwSubmissionsTable)
+      .leftJoin(teamMembersTable, eq(teamMembersTable.nik, ftwSubmissionsTable.nik)).where(whereClause)
+      .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt))
+      .limit(pageSize).offset((page - 1) * pageSize);
+    const ids = pageRows.map((row) => row.id);
+    const rows = ids.length ? await db.select().from(ftwSubmissionsTable).where(inArray(ftwSubmissionsTable.id, ids)) : [];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    submissions = ids.map((id) => byId.get(id)).filter((row): row is typeof ftwSubmissionsTable.$inferSelect => Boolean(row));
+    const countBy = async (condition?: ReturnType<typeof eq>) => {
+      const [row] = await db.select({ value: count() }).from(ftwSubmissionsTable).leftJoin(teamMembersTable, eq(teamMembersTable.nik, ftwSubmissionsTable.nik))
+        .where(condition ? and(whereClause, condition) : whereClause);
+      return row?.value ?? 0;
+    };
+    const [dayCount, nightCount, safeCount, personalCount, supervisorCount, unfitCount] = await Promise.all([
+      countBy(eq(ftwSubmissionsTable.shift, "DAY")), countBy(eq(ftwSubmissionsTable.shift, "NIGHT")),
+      countBy(eq(ftwSubmissionsTable.fatigueStatus, "AMAN_BEKERJA")), countBy(eq(ftwSubmissionsTable.fatigueStatus, "PENGAWASAN_PRIBADI")),
+      countBy(eq(ftwSubmissionsTable.fatigueStatus, "PENGAWASAN_PENGAWAS")), countBy(eq(ftwSubmissionsTable.fatigueStatus, "TIDAK_DAPAT_BEKERJA")),
+    ]);
+    pagination = { total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
+    summary = { total, dayCount, nightCount, safeCount, personalCount, supervisorCount, unfitCount };
+  } else {
+    submissions = await db.select().from(ftwSubmissionsTable).where(whereClause)
+      .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt)).limit(200);
+  }
   const ids = submissions.map((submission) => submission.id);
-  const answers = ids.length
-    ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids))
-    : [];
+  const answers = ids.length ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids)) : [];
   const niks = [...new Set(submissions.map((submission) => submission.nik))];
-  const members = niks.length
-    ? await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department })
-        .from(teamMembersTable).where(inArray(teamMembersTable.nik, niks))
-    : [];
+  const members = niks.length ? await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department }).from(teamMembersTable).where(inArray(teamMembersTable.nik, niks)) : [];
   const questionIds = [...new Set(answers.map((answer) => answer.questionId))];
-  const questions = questionIds.length
-    ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText, answerType: ftwQuestionsTable.answerType })
-        .from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds))
-    : [];
+  const questions = questionIds.length ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText, answerType: ftwQuestionsTable.answerType }).from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds)) : [];
   const optionIds = answers.flatMap((answer) => answer.selectedOptionIds ?? []);
-  const options = optionIds.length
-    ? await db.select({ id: ftwQuestionOptionsTable.id, optionLabel: ftwQuestionOptionsTable.optionLabel })
-        .from(ftwQuestionOptionsTable).where(inArray(ftwQuestionOptionsTable.id, optionIds))
-    : [];
-  res.json(submissions.map((submission) => ({
-    ...submission,
-    member: members.find((member) => member.nik === submission.nik) ?? null,
-    answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({
-      ...answer,
+  const options = optionIds.length ? await db.select({ id: ftwQuestionOptionsTable.id, optionLabel: ftwQuestionOptionsTable.optionLabel }).from(ftwQuestionOptionsTable).where(inArray(ftwQuestionOptionsTable.id, optionIds)) : [];
+  const data = submissions.map((submission) => ({ ...submission, member: members.find((member) => member.nik === submission.nik) ?? null,
+    answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({ ...answer,
       questionText: questions.find((question) => question.id === answer.questionId)?.questionText ?? "Pertanyaan tidak ditemukan",
       answerType: questions.find((question) => question.id === answer.questionId)?.answerType ?? null,
       selectedOptionLabels: (answer.selectedOptionIds ?? []).map((id) => options.find((option) => option.id === id)?.optionLabel ?? id),
     })),
-  })));
+  }));
+  if (pagination && summary) { res.json({ data, ...pagination, summary }); return; }
+  res.json(data);
 });
 
 export default router;
