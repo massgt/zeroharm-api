@@ -23,6 +23,160 @@ type AnswerInput = {
 };
 
 
+router.post("/ftw/late-requests", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const reportType = req.body?.reportType;
+  const eventDate = typeof req.body?.eventDate === "string" ? req.body.eventDate : "";
+  const shift = req.body?.shift;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (!["FTW", "P5M"].includes(reportType) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) ||
+      !["DAY", "NIGHT", "MOBILE"].includes(shift) || !reason || reason.length > 1000) {
+    res.status(400).json({ error: "Jenis laporan, tanggal, shift, atau alasan izin tidak valid" }); return;
+  }
+  if (reportType === "P5M" && actor.role !== "supervisor") {
+    res.status(403).json({ error: "Pengajuan izin terlambat P5M hanya dapat dibuat oleh Pengawas" }); return;
+  }
+  if (reportType === "FTW" && actor.role === "pjo") {
+    res.status(403).json({ error: "PJO tidak mengajukan izin FTW melalui alur personel" }); return;
+  }
+  if (isWithinReportDeadline(eventDate, shift)) {
+    res.status(400).json({ error: "Pengajuan izin hanya diperlukan setelah batas H+2 WITA terlewati" }); return;
+  }
+  if (eventDate > new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" })) {
+    res.status(400).json({ error: "Tanggal laporan tidak boleh di masa depan" }); return;
+  }
+  const [existing] = await db.select().from(reportLateRequestsTable).where(and(
+    eq(reportLateRequestsTable.userId, actor.id),
+    eq(reportLateRequestsTable.reportType, reportType),
+    eq(reportLateRequestsTable.eventDate, eventDate),
+    eq(reportLateRequestsTable.shift, shift),
+  )).limit(1);
+  if (existing) {
+    res.status(409).json({ error: "Pengajuan izin untuk jenis laporan, tanggal, dan shift ini sudah pernah dibuat", request: existing }); return;
+  }
+  const [created] = await db.insert(reportLateRequestsTable).values({
+    reportType, userId: actor.id, nik: actor.nik, eventDate, shift, reason,
+  }).returning();
+  await db.insert(auditLogsTable).values({
+    actorUserId: actor.id, action: "request_late_permission", entityType: "report_late_request",
+    entityId: created.id, details: { reportType, eventDate, shift },
+  });
+  res.status(201).json(created);
+});
+
+router.get("/ftw/late-requests", requireAccountRoles("admin", "pjo"), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const status = typeof req.query.status === "string" ? req.query.status : undefined;
+  const type = typeof req.query.reportType === "string" ? req.query.reportType : undefined;
+  if ((status && !["PENDING", "APPROVED", "REJECTED"].includes(status)) ||
+      (type && !["FTW", "P5M"].includes(type))) {
+    res.status(400).json({ error: "Filter pengajuan izin tidak valid" }); return;
+  }
+  const filters = [];
+  if (status) filters.push(eq(reportLateRequestsTable.status, status));
+  if (type) filters.push(eq(reportLateRequestsTable.reportType, type));
+  if (actor.role === "pjo") filters.push(eq(reportLateRequestsTable.userId, actor.id));
+  const rows = await db.select().from(reportLateRequestsTable)
+    .where(filters.length ? and(...filters) : undefined)
+    .orderBy(desc(reportLateRequestsTable.createdAt)).limit(500);
+  res.json(rows);
+});
+
+router.patch("/ftw/late-requests/:id/review", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const decision = req.body?.decision;
+  const reviewNote = typeof req.body?.reviewNote === "string" ? req.body.reviewNote.trim() : "";
+  if (!["APPROVED", "REJECTED"].includes(decision) || (decision === "REJECTED" && !reviewNote)) {
+    res.status(400).json({ error: "Keputusan tidak valid. Alasan penolakan wajib diisi." }); return;
+  }
+  const requestId = String(req.params.id);
+  const result = await db.transaction(async tx => {
+    const [request] = await tx.select().from(reportLateRequestsTable)
+      .where(eq(reportLateRequestsTable.id, requestId)).limit(1);
+    if (!request) throw new Error("NOT_FOUND");
+    if (request.status !== "PENDING") throw new Error("ALREADY_REVIEWED");
+    const [updated] = await tx.update(reportLateRequestsTable).set({
+      status: decision, reviewedBy: actor.id, reviewedAt: new Date(),
+      reviewNote: reviewNote || null, updatedAt: new Date(),
+    }).where(and(eq(reportLateRequestsTable.id, requestId), eq(reportLateRequestsTable.status, "PENDING"))).returning();
+    if (!updated) throw new Error("ALREADY_REVIEWED");
+    await tx.insert(auditLogsTable).values({
+      actorUserId: actor.id, action: decision === "APPROVED" ? "approve_late_permission" : "reject_late_permission",
+      entityType: "report_late_request", entityId: requestId,
+      details: { reportType: request.reportType, eventDate: request.eventDate, shift: request.shift, reviewNote: reviewNote || null },
+    });
+    return updated;
+  }).catch(error => {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "NOT_FOUND" || message === "ALREADY_REVIEWED") return { error: message };
+    throw error;
+  });
+  if ("error" in result) {
+    res.status(result.error === "NOT_FOUND" ? 404 : 409).json({ error: result.error === "NOT_FOUND" ? "Pengajuan izin tidak ditemukan" : "Pengajuan izin sudah diproses" }); return;
+  }
+  res.json(result);
+});
+
+router.get("/ftw/approval-queue", requireAccountRoles("admin", "pjo", "supervisor"), async (_req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const filters = actor.role === "supervisor"
+    ? and(eq(ftwSubmissionsTable.assignedSupervisorUserId, actor.id), eq(ftwSubmissionsTable.approvalStatus, "PENDING"))
+    : inArray(ftwSubmissionsTable.approvalStatus, ["QUEUED", "PENDING"]);
+  const rows = await db.select({
+    id: ftwSubmissionsTable.id, nik: ftwSubmissionsTable.nik, eventDate: ftwSubmissionsTable.eventDate,
+    shift: ftwSubmissionsTable.shift, totalScore: ftwSubmissionsTable.totalScore,
+    fatigueStatus: ftwSubmissionsTable.fatigueStatus, submittedAt: ftwSubmissionsTable.submittedAt,
+    approvalStatus: ftwSubmissionsTable.approvalStatus,
+    assignedSupervisorUserId: ftwSubmissionsTable.assignedSupervisorUserId,
+    name: teamMembersTable.name, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department,
+  }).from(ftwSubmissionsTable)
+    .leftJoin(teamMembersTable, eq(teamMembersTable.nik, ftwSubmissionsTable.nik))
+    .where(filters).orderBy(asc(ftwSubmissionsTable.eventDate), asc(ftwSubmissionsTable.shift), asc(ftwSubmissionsTable.submittedAt))
+    .limit(500);
+  res.json(rows);
+});
+
+router.patch("/ftw/submissions/:id/approval", requireAccountRoles("admin", "supervisor"), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const decision = req.body?.decision;
+  const note = typeof req.body?.note === "string" ? req.body.note.trim() : "";
+  const backupReason = typeof req.body?.backupReason === "string" ? req.body.backupReason.trim() : "";
+  if (!["APPROVED", "REJECTED"].includes(decision) || (decision === "REJECTED" && !note) ||
+      (actor.role === "admin" && !backupReason)) {
+    res.status(400).json({ error: "Keputusan tidak valid. Penolakan wajib memiliki catatan; approval oleh HSE/Admin wajib memiliki alasan backup." }); return;
+  }
+  const submissionId = String(req.params.id);
+  const result = await db.transaction(async tx => {
+    const [submission] = await tx.select().from(ftwSubmissionsTable)
+      .where(eq(ftwSubmissionsTable.id, submissionId)).limit(1);
+    if (!submission) throw new Error("NOT_FOUND");
+    if (submission.approvalStatus !== "PENDING" && !(actor.role === "admin" && submission.approvalStatus === "QUEUED")) {
+      throw new Error("NOT_PENDING");
+    }
+    if (actor.role === "supervisor" && submission.assignedSupervisorUserId !== actor.id) throw new Error("FORBIDDEN");
+    const [updated] = await tx.update(ftwSubmissionsTable).set({
+      approvalStatus: decision, approvedByUserId: actor.id, approvedAt: new Date(),
+      approvalNote: [note, actor.role === "admin" ? `Backup HSE/Admin: ${backupReason}` : ""].filter(Boolean).join(" | ") || null,
+    }).where(and(eq(ftwSubmissionsTable.id, submissionId), eq(ftwSubmissionsTable.approvalStatus, submission.approvalStatus))).returning();
+    if (!updated) throw new Error("NOT_PENDING");
+    await tx.insert(auditLogsTable).values({
+      actorUserId: actor.id, action: decision === "APPROVED" ? "approve_ftw" : "reject_ftw",
+      entityType: "ftw_submission", entityId: submissionId,
+      details: { decision, note: note || null, backupReason: actor.role === "admin" ? backupReason : null },
+    });
+    return updated;
+  }).catch(error => {
+    const message = error instanceof Error ? error.message : "";
+    if (["NOT_FOUND", "NOT_PENDING", "FORBIDDEN"].includes(message)) return { error: message };
+    throw error;
+  });
+  if ("error" in result) {
+    const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 409;
+    res.status(status).json({ error: result.error === "NOT_FOUND" ? "FTW tidak ditemukan" : result.error === "FORBIDDEN" ? "FTW ini bukan tanggung jawab approval Anda" : "FTW sudah diproses atau tidak lagi menunggu approval" }); return;
+  }
+  res.json(result);
+});
+
 router.get("/ftw/questionnaire-versions", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
   const versions = await db.select().from(ftwQuestionnaireVersionsTable)
     .orderBy(desc(ftwQuestionnaireVersionsTable.createdAt)).limit(100);
