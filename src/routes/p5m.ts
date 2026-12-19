@@ -7,7 +7,7 @@ import {
   reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable, p5mResponsibilityCorrectionRequestsTable, userNotificationsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
-import { getReportDeadlineWita, isWithinReportDeadline } from "../lib/report-deadlines.js";
+import { getReportDeadlineWita, isWithinReportDeadline, type ReportShift } from "../lib/report-deadlines.js";
 
 const router: IRouter = Router();
 const monitoringRoles = ["admin", "pjo", "supervisor"] as const;
@@ -225,7 +225,7 @@ router.get("/p5m/reports", requireAccountRoles(...monitoringRoles), async (req, 
     return {
       ...row,
       supervisorName: row.supervisorName ?? "Nama tidak ditemukan",
-      punctualityStatus: (() => { const deadline = getReportDeadlineWita(row.scheduleDate, row.shift); return deadline && new Date(row.submittedAt).getTime() <= deadline.getTime() ? "ON_TIME" : "LATE"; })(),
+      punctualityStatus: (() => { const deadline = getReportDeadlineWita(row.scheduleDate, row.shift as ReportShift); return deadline && new Date(row.submittedAt).getTime() <= deadline.getTime() ? "ON_TIME" : "LATE"; })(),
       items,
       compliantCount: items.filter(item => item.isCompliant).length,
       nonCompliantCount: items.filter(item => !item.isCompliant).length,
