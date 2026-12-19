@@ -352,7 +352,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
   }
   const eventDate = typeof req.body?.eventDate === "string" ? req.body.eventDate : "";
   const shift = req.body?.shift;
-  const lateRequestId = typeof req.body?.lateRequestId === "string" ? req.body.lateRequestId : null;
+  const lateReason = typeof req.body?.lateReason === "string" ? req.body.lateReason.trim() : "";
   const answers = Array.isArray(req.body?.answers) ? req.body.answers as AnswerInput[] : [];
   if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift) || answers.length === 0 || answers.length > 100) {
     res.status(400).json({ error: "Tanggal, shift, atau jawaban FTW tidak valid" });
@@ -367,25 +367,8 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     res.status(400).json({ error: "Tanggal FTW tidak valid" });
     return;
   }
-  if (!isWithinReportDeadline(eventDate, shift)) {
-    if (!lateRequestId) {
-      res.status(403).json({ code: "LATE_PERMISSION_REQUIRED", error: "Batas H+2 WITA telah lewat. Ajukan izin keterlambatan kepada HSE/Admin terlebih dahulu." });
-      return;
-    }
-    const [lateRequest] = await db.select().from(reportLateRequestsTable).where(and(
-      eq(reportLateRequestsTable.id, lateRequestId),
-      eq(reportLateRequestsTable.reportType, "FTW"),
-      eq(reportLateRequestsTable.userId, actor.id),
-      eq(reportLateRequestsTable.eventDate, eventDate),
-      eq(reportLateRequestsTable.shift, shift),
-      eq(reportLateRequestsTable.status, "APPROVED"),
-    )).limit(1);
-    if (!lateRequest) {
-      res.status(403).json({ code: "LATE_PERMISSION_NOT_APPROVED", error: "Izin keterlambatan FTW belum disetujui atau tidak sesuai dengan tanggal dan shift." });
-      return;
-    }
-  } else if (lateRequestId) {
-    res.status(400).json({ error: "Izin keterlambatan tidak diperlukan sebelum batas H+2." });
+  if (!isWithinReportDeadline(eventDate, shift) && !lateReason) {
+    res.status(400).json({ error: "Alasan keterlambatan wajib diisi setelah batas H+2 jam." });
     return;
   }
   const [member] = await db.select({
@@ -480,7 +463,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
         totalScore, fatigueStatus, scoringSnapshot,
         approvalStatus: assignment ? "PENDING" : "QUEUED",
         assignedSupervisorUserId: assignment?.supervisorUserId ?? null,
-        lateRequestId,
+        lateReason: lateReason || null,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
         normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
