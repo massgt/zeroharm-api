@@ -354,7 +354,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
   const shift = req.body?.shift;
   const lateReason = typeof req.body?.lateReason === "string" ? req.body.lateReason.trim() : "";
   const answers = Array.isArray(req.body?.answers) ? req.body.answers as AnswerInput[] : [];
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift) || answers.length === 0 || answers.length > 100) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift) || answers.length === 0 || answers.length > 100) {
     res.status(400).json({ error: "Tanggal, shift, atau jawaban FTW tidak valid" });
     return;
   }
