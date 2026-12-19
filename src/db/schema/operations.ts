@@ -118,6 +118,29 @@ export const ftwApprovalAssignmentsTable = pgTable("ftw_approval_assignments", {
   index("ftw_approval_assignments_supervisor_idx").on(t.supervisorUserId, t.eventDate, t.shift),
   check("ftw_approval_assignments_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
 ]);
+export const p5mResponsibilityCorrectionRequestsTable = pgTable("p5m_responsibility_correction_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  p5mSubmissionId: uuid("p5m_submission_id").notNull().references(() => p5mSubmissionsTable.id, { onDelete: "restrict" }),
+  requestedByUserId: uuid("requested_by_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  currentSupervisorUserId: uuid("current_supervisor_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  currentShift: text("current_shift").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("PENDING"),
+  newSupervisorUserId: uuid("new_supervisor_user_id").references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  newShift: text("new_shift"),
+  reviewedByUserId: uuid("reviewed_by_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewNote: text("review_note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("p5m_responsibility_corrections_status_idx").on(t.status, t.createdAt),
+  index("p5m_responsibility_corrections_submission_idx").on(t.p5mSubmissionId, t.createdAt),
+  check("p5m_responsibility_corrections_shift_check", sql`${t.currentShift} IN ('DAY','NIGHT','MOBILE') AND (${t.newShift} IS NULL OR ${t.newShift} IN ('DAY','NIGHT','MOBILE'))`),
+  check("p5m_responsibility_corrections_status_check", sql`${t.status} IN ('PENDING','APPROVED','REJECTED')`),
+  check("p5m_responsibility_corrections_reason_check", sql`length(trim(${t.reason})) > 0`),
+]);
+
 export const p5mSubmissionItemsTable = pgTable("p5m_submission_items", {
   id: uuid("id").defaultRandom().primaryKey(),
   submissionId: uuid("submission_id").notNull().references(() => p5mSubmissionsTable.id, { onDelete: "cascade" }),
