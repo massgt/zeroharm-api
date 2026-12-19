@@ -748,29 +748,50 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
     const [submission] = await tx.select().from(p5mSubmissionsTable)
       .where(eq(p5mSubmissionsTable.id, request.p5mSubmissionId)).limit(1);
     if (!submission) throw new Error("SUBMISSION_NOT_FOUND");
+    const [schedule] = await tx.select({ date: p5mSchedulesTable.scheduleDate }).from(p5mSchedulesTable)
+      .where(eq(p5mSchedulesTable.id, submission.scheduleId)).limit(1);
+    if (!schedule) throw new Error("SUBMISSION_NOT_FOUND");
     const [oldAssignment] = await tx.select().from(ftwApprovalAssignmentsTable).where(and(
       eq(ftwApprovalAssignmentsTable.p5mSubmissionId, request.p5mSubmissionId),
-      eq(ftwApprovalAssignmentsTable.eventDate, (await tx.select({ date: p5mSchedulesTable.scheduleDate }).from(p5mSchedulesTable).where(eq(p5mSchedulesTable.id, submission.scheduleId)).limit(1))[0]?.date ?? ""),
+      eq(ftwApprovalAssignmentsTable.eventDate, schedule.date),
       eq(ftwApprovalAssignmentsTable.shift, request.currentShift),
       eq(ftwApprovalAssignmentsTable.supervisorUserId, request.currentSupervisorUserId),
     )).limit(1);
     if (!oldAssignment) throw new Error("ASSIGNMENT_CHANGED");
-    await tx.delete(ftwApprovalAssignmentsTable).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
-    await tx.insert(ftwApprovalAssignmentsTable).values({
-      eventDate: oldAssignment.eventDate, shift: newShift,
-      supervisorUserId: newSupervisorUserId, p5mSubmissionId: request.p5mSubmissionId, assignedBy: actor.id,
-    });
     if (newShift === request.currentShift) {
+      await tx.update(ftwApprovalAssignmentsTable).set({
+        supervisorUserId: newSupervisorUserId, assignedBy: actor.id,
+      }).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
       await tx.update(ftwSubmissionsTable).set({ assignedSupervisorUserId: newSupervisorUserId })
-        .where(and(eq(ftwSubmissionsTable.eventDate, oldAssignment.eventDate), eq(ftwSubmissionsTable.shift, request.currentShift),
+        .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, request.currentShift),
           eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
     } else {
+      const [targetAssignment] = await tx.select().from(ftwApprovalAssignmentsTable).where(and(
+        eq(ftwApprovalAssignmentsTable.eventDate, schedule.date), eq(ftwApprovalAssignmentsTable.shift, newShift),
+      )).limit(1);
+      if (targetAssignment && targetAssignment.p5mSubmissionId !== request.p5mSubmissionId) throw new Error("TARGET_SHIFT_ASSIGNED");
+      await tx.delete(ftwApprovalAssignmentsTable).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
+      if (targetAssignment) {
+        await tx.update(ftwApprovalAssignmentsTable).set({
+          supervisorUserId: newSupervisorUserId, assignedBy: actor.id,
+        }).where(eq(ftwApprovalAssignmentsTable.id, targetAssignment.id));
+      } else {
+        await tx.insert(ftwApprovalAssignmentsTable).values({
+          eventDate: schedule.date, shift: newShift,
+          supervisorUserId: newSupervisorUserId, p5mSubmissionId: request.p5mSubmissionId, assignedBy: actor.id,
+        });
+      }
       await tx.update(ftwSubmissionsTable).set({ approvalStatus: "QUEUED", assignedSupervisorUserId: null })
-        .where(and(eq(ftwSubmissionsTable.eventDate, oldAssignment.eventDate), eq(ftwSubmissionsTable.shift, request.currentShift),
+        .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, request.currentShift),
           eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
       await tx.update(ftwSubmissionsTable).set({ approvalStatus: "PENDING", assignedSupervisorUserId: newSupervisorUserId })
-        .where(and(eq(ftwSubmissionsTable.eventDate, oldAssignment.eventDate), eq(ftwSubmissionsTable.shift, newShift),
+        .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, newShift),
           eq(ftwSubmissionsTable.approvalStatus, "QUEUED")));
+      if (targetAssignment) {
+        await tx.update(ftwSubmissionsTable).set({ assignedSupervisorUserId: newSupervisorUserId })
+          .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, newShift),
+            eq(ftwSubmissionsTable.assignedSupervisorUserId, targetAssignment.supervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
+      }
     }
     const [updated] = await tx.update(p5mResponsibilityCorrectionRequestsTable).set({
       status: "APPROVED", newSupervisorUserId, newShift, reviewedByUserId: actor.id,
@@ -787,12 +808,12 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
     return updated;
   }).catch(error => {
     const message = error instanceof Error ? error.message : "";
-    if (["NOT_FOUND", "ALREADY_REVIEWED", "INVALID_SUPERVISOR", "SUBMISSION_NOT_FOUND", "ASSIGNMENT_CHANGED"].includes(message)) return { error: message };
+    if (["NOT_FOUND", "ALREADY_REVIEWED", "INVALID_SUPERVISOR", "SUBMISSION_NOT_FOUND", "ASSIGNMENT_CHANGED", "TARGET_SHIFT_ASSIGNED"].includes(message)) return { error: message };
     throw error;
   });
   if ("error" in result) {
-    const status = result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? 404 : result.error === "ALREADY_REVIEWED" || result.error === "ASSIGNMENT_CHANGED" ? 409 : 400;
-    res.status(status).json({ error: result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? "Permintaan atau laporan P5M tidak ditemukan." : result.error === "ALREADY_REVIEWED" ? "Permintaan koreksi sudah diproses." : result.error === "ASSIGNMENT_CHANGED" ? "Penanggung jawab sudah berubah. Muat ulang data sebelum memproses." : "Pengawas pengganti tidak aktif atau tidak valid." }); return;
+    const status = result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? 404 : result.error === "ALREADY_REVIEWED" || result.error === "ASSIGNMENT_CHANGED" || result.error === "TARGET_SHIFT_ASSIGNED" ? 409 : 400;
+    res.status(status).json({ error: result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? "Permintaan atau laporan P5M tidak ditemukan." : result.error === "ALREADY_REVIEWED" ? "Permintaan koreksi sudah diproses." : result.error === "ASSIGNMENT_CHANGED" ? "Penanggung jawab sudah berubah. Muat ulang data sebelum memproses." : result.error === "TARGET_SHIFT_ASSIGNED" ? "Shift/tim tujuan sudah memiliki penanggung jawab P5M lain." : "Pengawas pengganti tidak aktif atau tidak valid." }); return;
   }
   res.json(result);
 });
