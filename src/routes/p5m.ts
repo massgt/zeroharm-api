@@ -520,24 +520,8 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
   if (schedule.scheduleDate < today && !lateReason) {
     res.status(400).json({ error: "Alasan keterlambatan wajib diisi untuk laporan tanggal sebelumnya" }); return;
   }
-  const lateRequestId = typeof req.body?.lateRequestId === "string" ? req.body.lateRequestId : null;
-  if (!isWithinReportDeadline(schedule.scheduleDate, shift)) {
-    if (actor.role !== "supervisor" || !lateRequestId) {
-      res.status(403).json({ code: "LATE_PERMISSION_REQUIRED", error: "Batas H+2 WITA telah lewat. Pengawas harus memiliki izin keterlambatan yang disetujui HSE/Admin." }); return;
-    }
-    const [lateRequest] = await db.select().from(reportLateRequestsTable).where(and(
-      eq(reportLateRequestsTable.id, lateRequestId),
-      eq(reportLateRequestsTable.reportType, "P5M"),
-      eq(reportLateRequestsTable.userId, actor.id),
-      eq(reportLateRequestsTable.eventDate, schedule.scheduleDate),
-      eq(reportLateRequestsTable.shift, shift),
-      eq(reportLateRequestsTable.status, "APPROVED"),
-    )).limit(1);
-    if (!lateRequest) {
-      res.status(403).json({ code: "LATE_PERMISSION_NOT_APPROVED", error: "Izin keterlambatan P5M belum disetujui atau tidak sesuai dengan tanggal dan shift." }); return;
-    }
-  } else if (lateRequestId) {
-    res.status(400).json({ error: "Izin keterlambatan tidak diperlukan sebelum batas H+2." }); return;
+  if (!isWithinReportDeadline(schedule.scheduleDate, shift) && !lateReason) {
+    res.status(400).json({ error: "Alasan keterlambatan wajib diisi setelah batas H+2 jam." }); return;
   }
   const requestedCoverage: Array<"DAY" | "NIGHT" | "MOBILE"> = Array.isArray(req.body?.approvalCoverage)
     ? req.body.approvalCoverage.filter((value: unknown): value is "DAY" | "NIGHT" | "MOBILE" => value === "DAY" || value === "NIGHT" || value === "MOBILE")
@@ -575,7 +559,7 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
   try {
     const result = await db.transaction(async tx => {
       const [submission] = await tx.insert(p5mSubmissionsTable).values({
-        scheduleId, supervisorUserId: actor.id, shift, lateReason: lateReason || null, lateRequestId, notes,
+        scheduleId, supervisorUserId: actor.id, shift, lateReason: lateReason || null, notes,
       }).returning();
       if (actor.role === "supervisor") {
         for (const coverageShift of approvalCoverage) {
