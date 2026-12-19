@@ -23,6 +23,22 @@ export const userAccountsTable = pgTable("user_accounts", {
   check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
 ]);
 
+export const userNotificationsTable = pgTable("user_notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "cascade" }),
+  type: text("type").notNull(),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  entityType: text("entity_type"),
+  entityId: text("entity_id"),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("user_notifications_user_created_idx").on(t.userId, t.createdAt),
+  index("user_notifications_user_unread_idx").on(t.userId, t.readAt, t.createdAt),
+  check("user_notifications_type_check", sql`${t.type} IN ('FTW_SUBMITTED','FTW_WAITING_P5M','FTW_WAITING_APPROVAL','FTW_APPROVED','FTW_REJECTED','FTW_NEW_QUEUE')`),
+]);
+
 export const auditLogsTable = pgTable("audit_logs", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
   actorUserId: uuid("actor_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
