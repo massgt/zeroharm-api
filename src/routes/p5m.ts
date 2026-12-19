@@ -486,7 +486,7 @@ router.patch("/p5m/schedules/:id/archive", requireAccountRoles(...scheduleManage
 
 router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (req, res): Promise<void> => {
   const scheduleId = typeof req.body?.scheduleId === "string" ? req.body.scheduleId : "";
-  const shift = req.body?.shift;
+  const shift = req.body?.shift as "DAY" | "NIGHT" | "MOBILE";
   const lateReason = typeof req.body?.lateReason === "string" ? req.body.lateReason.trim() : "";
   const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : null;
   const submittedItems = Array.isArray(req.body?.items) ? req.body.items : [];
@@ -539,11 +539,11 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
   } else if (lateRequestId) {
     res.status(400).json({ error: "Izin keterlambatan tidak diperlukan sebelum batas H+2." }); return;
   }
-  const requestedCoverage = Array.isArray(req.body?.approvalCoverage)
-    ? req.body.approvalCoverage.filter((value: unknown): value is string => typeof value === "string")
+  const requestedCoverage: Array<"DAY" | "NIGHT" | "MOBILE"> = Array.isArray(req.body?.approvalCoverage)
+    ? req.body.approvalCoverage.filter((value: unknown): value is "DAY" | "NIGHT" | "MOBILE" => value === "DAY" || value === "NIGHT" || value === "MOBILE")
     : [shift];
-  const allowedCoverage = shift === "DAY" ? ["DAY", "MOBILE"] : [shift];
-  const approvalCoverage = [...new Set(requestedCoverage)];
+  const allowedCoverage: Array<"DAY" | "NIGHT" | "MOBILE"> = shift === "DAY" ? ["DAY", "MOBILE"] : [shift];
+  const approvalCoverage: Array<"DAY" | "NIGHT" | "MOBILE"> = [...new Set(requestedCoverage)];
   if (approvalCoverage.length === 0 || approvalCoverage.some(value => !allowedCoverage.includes(value))) {
     res.status(400).json({ error: "Cakupan approval FTW tidak valid untuk shift P5M ini" }); return;
   }
