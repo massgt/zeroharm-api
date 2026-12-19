@@ -157,7 +157,9 @@ router.patch("/ftw/submissions/:id/approval", requireAccountRoles("admin", "supe
     const [submission] = await tx.select().from(ftwSubmissionsTable)
       .where(eq(ftwSubmissionsTable.id, submissionId)).limit(1);
     if (!submission) throw new Error("NOT_FOUND");
-    if (submission.approvalStatus !== "PENDING" && !(actor.role === "admin" && submission.approvalStatus === "QUEUED")) {
+    // QUEUED FTW belum memiliki penanggung jawab P5M dan tidak boleh diproses.
+    // HSE/Admin hanya menjadi approver backup setelah status berubah menjadi PENDING.
+    if (submission.approvalStatus !== "PENDING") {
       throw new Error("NOT_PENDING");
     }
     if (actor.role === "supervisor" && submission.assignedSupervisorUserId !== actor.id) throw new Error("FORBIDDEN");
