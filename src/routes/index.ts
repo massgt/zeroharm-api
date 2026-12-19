@@ -10,6 +10,7 @@ import authRouter from "./auth.js";
 import accountAccountsRouter from "./account-accounts.js";
 import p5mRouter from "./p5m.js";
 import ftwRouter from "./ftw.js";
+import notificationsRouter from "./notifications.js";
 
 const router: IRouter = Router();
 
@@ -18,6 +19,7 @@ router.use(authRouter);
 router.use(accountAccountsRouter);
 router.use(p5mRouter);
 router.use(ftwRouter);
+router.use(notificationsRouter);
 router.use(membersRouter);
 router.use(uploadRouter);
 router.use(dashboardRouter);
