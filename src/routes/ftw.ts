@@ -7,7 +7,7 @@ import {
   reportLateRequestsTable, ftwApprovalAssignmentsTable, userNotificationsTable, userAccountsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
-import { getReportDeadlineWita, isWithinReportDeadline } from "../lib/report-deadlines.js";
+import { getReportDeadlineWita, isWithinReportDeadline, type ReportShift } from "../lib/report-deadlines.js";
 
 const router: IRouter = Router();
 const readRoles = ["admin", "pjo", "supervisor", "worker"] as const;
@@ -579,7 +579,7 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   const questions = questionIds.length ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText, answerType: ftwQuestionsTable.answerType }).from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds)) : [];
   const optionIds = answers.flatMap((answer) => answer.selectedOptionIds ?? []);
   const options = optionIds.length ? await db.select({ id: ftwQuestionOptionsTable.id, optionLabel: ftwQuestionOptionsTable.optionLabel }).from(ftwQuestionOptionsTable).where(inArray(ftwQuestionOptionsTable.id, optionIds)) : [];
-  const data = submissions.map((submission) => { const deadline = getReportDeadlineWita(submission.eventDate, submission.shift); const approver = approvers.find((item) => item.id === submission.approvedByUserId); const approverMember = approver?.nik ? approverMembers.find((item) => item.nik === approver.nik) : null; return { ...submission, punctualityStatus: deadline && new Date(submission.submittedAt).getTime() <= deadline.getTime() ? "ON_TIME" : "LATE", approver: approver ? { id: approver.id, username: approver.username, nik: approver.nik, name: approverMember?.name ?? approver.username, jabatan: approverMember?.jabatan ?? null } : null, member: members.find((member) => member.nik === submission.nik) ?? null,
+  const data = submissions.map((submission) => { const deadline = getReportDeadlineWita(submission.eventDate, submission.shift as ReportShift); const approver = approvers.find((item) => item.id === submission.approvedByUserId); const approverMember = approver?.nik ? approverMembers.find((item) => item.nik === approver.nik) : null; return { ...submission, punctualityStatus: deadline && new Date(submission.submittedAt).getTime() <= deadline.getTime() ? "ON_TIME" : "LATE", approver: approver ? { id: approver.id, username: approver.username, nik: approver.nik, name: approverMember?.name ?? approver.username, jabatan: approverMember?.jabatan ?? null } : null, member: members.find((member) => member.nik === submission.nik) ?? null,
     answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({ ...answer,
       questionText: questions.find((question) => question.id === answer.questionId)?.questionText ?? "Pertanyaan tidak ditemukan",
       answerType: questions.find((question) => question.id === answer.questionId)?.answerType ?? null,
