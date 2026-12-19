@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
   ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
-  reportLateRequestsTable, ftwApprovalAssignmentsTable,
+  reportLateRequestsTable, ftwApprovalAssignmentsTable, userNotificationsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita, isWithinReportDeadline } from "../lib/report-deadlines.js";
@@ -166,6 +166,15 @@ router.patch("/ftw/submissions/:id/approval", requireAccountRoles("admin", "supe
       approvalNote: [note, actor.role === "admin" ? `Backup HSE/Admin: ${backupReason}` : ""].filter(Boolean).join(" | ") || null,
     }).where(and(eq(ftwSubmissionsTable.id, submissionId), eq(ftwSubmissionsTable.approvalStatus, submission.approvalStatus))).returning();
     if (!updated) throw new Error("NOT_PENDING");
+    await tx.insert(userNotificationsTable).values({
+      userId: submission.userId,
+      type: decision === "APPROVED" ? "FTW_APPROVED" : "FTW_REJECTED",
+      title: decision === "APPROVED" ? "FTW disetujui" : "FTW ditolak",
+      message: decision === "APPROVED"
+        ? `FTW tanggal ${submission.eventDate} shift ${submission.shift === "DAY" ? "Shift 1" : submission.shift === "MOBILE" ? "Tim Mobile" : "Shift 2"} telah disetujui Pengawas.${note ? " Catatan: " + note : ""}`
+        : `FTW tanggal ${submission.eventDate} shift ${submission.shift === "DAY" ? "Shift 1" : submission.shift === "MOBILE" ? "Tim Mobile" : "Shift 2"} ditolak. Catatan Pengawas: ${note}`,
+      entityType: "ftw_submission", entityId: submissionId,
+    });
     await tx.insert(auditLogsTable).values({
       actorUserId: actor.id, action: decision === "APPROVED" ? "approve_ftw" : "reject_ftw",
       entityType: "ftw_submission", entityId: submissionId,
@@ -476,6 +485,24 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
         normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
       ).returning();
+      const shiftLabel = shift === "DAY" ? "Shift 1" : shift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+      const notificationType = assignment ? "FTW_WAITING_APPROVAL" : "FTW_WAITING_P5M";
+      await tx.insert(userNotificationsTable).values({
+        userId: actor.id, type: notificationType,
+        title: "FTW berhasil dikirim",
+        message: assignment
+          ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim dan menunggu approval Pengawas.`
+          : `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Laporan menunggu P5M agar dapat diteruskan ke Pengawas.`,
+        entityType: "ftw_submission", entityId: submission.id,
+      });
+      if (assignment) {
+        await tx.insert(userNotificationsTable).values({
+          userId: assignment.supervisorUserId, type: "FTW_NEW_QUEUE",
+          title: "FTW baru dalam antrean approval",
+          message: `Ada FTW baru dari NIK ${member.nik} tanggal ${eventDate} · ${shiftLabel} yang menunggu approval Anda.`,
+          entityType: "ftw_submission", entityId: submission.id,
+        });
+      }
       await tx.insert(auditLogsTable).values({
         actorUserId: actor.id, action: "submit", entityType: "ftw_submission",
         entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: "GENERAL", answerCount: insertedAnswers.length, totalScore, fatigueStatus },
