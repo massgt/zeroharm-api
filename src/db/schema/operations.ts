@@ -136,6 +136,7 @@ export const p5mResponsibilityCorrectionRequestsTable = pgTable("p5m_responsibil
 }, (t) => [
   index("p5m_responsibility_corrections_status_idx").on(t.status, t.createdAt),
   index("p5m_responsibility_corrections_submission_idx").on(t.p5mSubmissionId, t.createdAt),
+  uniqueIndex("p5m_responsibility_corrections_pending_unique_idx").on(t.p5mSubmissionId, t.currentShift).where(sql`${t.status} = 'PENDING'`),
   check("p5m_responsibility_corrections_shift_check", sql`${t.currentShift} IN ('DAY','NIGHT','MOBILE') AND (${t.newShift} IS NULL OR ${t.newShift} IN ('DAY','NIGHT','MOBILE'))`),
   check("p5m_responsibility_corrections_status_check", sql`${t.status} IN ('PENDING','APPROVED','REJECTED')`),
   check("p5m_responsibility_corrections_reason_check", sql`length(trim(${t.reason})) > 0`),
