@@ -23,5 +23,8 @@ CREATE INDEX IF NOT EXISTS p5m_responsibility_corrections_status_idx
   ON public.p5m_responsibility_correction_requests(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS p5m_responsibility_corrections_submission_idx
   ON public.p5m_responsibility_correction_requests(p5m_submission_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS p5m_responsibility_corrections_pending_unique_idx
+  ON public.p5m_responsibility_correction_requests(p5m_submission_id, current_shift)
+  WHERE status = 'PENDING';
 
 COMMIT;
