@@ -453,32 +453,35 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     const fatigueStatus = totalScore === 0 ? "AMAN_BEKERJA" : totalScore <= 4 ? "PENGAWASAN_PRIBADI" : totalScore <= 8 ? "PENGAWASAN_PENGAWAS" : "TIDAK_DAPAT_BEKERJA";
     const scoringSnapshot = { versionIds, versionId: version.id, versionNo: version.versionNo, totalScore, fatigueStatus, answers: normalized.map(answer => ({ questionId: answer.questionId, selectedOptionIds: answer.selectedOptionIds, score: answer.selectedOptionIds.reduce((sum, id) => sum + (scoreByOption.get(id) ?? 0), 0) })) };
     const result = await db.transaction(async (tx) => {
-      const [assignment] = await tx.select().from(ftwApprovalAssignmentsTable).where(and(
+      const approvalRequired = actor.role === "worker";
+      const [assignment] = approvalRequired ? await tx.select().from(ftwApprovalAssignmentsTable).where(and(
         eq(ftwApprovalAssignmentsTable.eventDate, eventDate),
         eq(ftwApprovalAssignmentsTable.shift, shift),
-      )).limit(1);
+      )).limit(1) : [];
       const [submission] = await tx.insert(ftwSubmissionsTable).values({
         userId: actor.id, nik: member.nik, eventDate, shift,
         category: "GENERAL", questionnaireVersionId: version.id, questionnaireVersionIds: versionIds,
         totalScore, fatigueStatus, scoringSnapshot,
-        approvalStatus: assignment ? "PENDING" : "QUEUED",
-        assignedSupervisorUserId: assignment?.supervisorUserId ?? null,
+        approvalStatus: approvalRequired ? (assignment ? "PENDING" : "QUEUED") : "NOT_REQUIRED",
+        assignedSupervisorUserId: approvalRequired ? (assignment?.supervisorUserId ?? null) : null,
         lateReason: lateReason || null,
       }).returning();
       const insertedAnswers = await tx.insert(ftwAnswersTable).values(
         normalized.map((answer) => ({ ...answer, submissionId: submission.id })),
       ).returning();
       const shiftLabel = shift === "DAY" ? "Shift 1" : shift === "MOBILE" ? "Tim Mobile" : "Shift 2";
-      const notificationType = assignment ? "FTW_WAITING_APPROVAL" : "FTW_WAITING_P5M";
+      const notificationType = !approvalRequired ? "FTW_SUBMITTED" : assignment ? "FTW_WAITING_APPROVAL" : "FTW_WAITING_P5M";
       await tx.insert(userNotificationsTable).values({
         userId: actor.id, type: notificationType,
         title: "FTW berhasil dikirim",
-        message: assignment
-          ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim dan menunggu approval Pengawas.`
-          : `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Laporan menunggu P5M agar dapat diteruskan ke Pengawas.`,
+        message: !approvalRequired
+          ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Role Anda tidak memerlukan approval Pengawas.`
+          : assignment
+            ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim dan menunggu approval Pengawas.`
+            : `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Laporan menunggu P5M agar dapat diteruskan ke Pengawas.`,
         entityType: "ftw_submission", entityId: submission.id,
       });
-      if (assignment) {
+      if (assignment && approvalRequired) {
         await tx.insert(userNotificationsTable).values({
           userId: assignment.supervisorUserId, type: "FTW_NEW_QUEUE",
           title: "FTW baru dalam antrean approval",
