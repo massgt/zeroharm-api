@@ -29,7 +29,7 @@ router.post("/ftw/late-requests", requireAccountRoles(...readRoles), async (req,
   const eventDate = typeof req.body?.eventDate === "string" ? req.body.eventDate : "";
   const shift = req.body?.shift;
   const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
-  if (!["FTW", "P5M"].includes(reportType) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) ||
+  if (!["FTW", "P5M"].includes(reportType) || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) ||
       !["DAY", "NIGHT", "MOBILE"].includes(shift) || !reason || reason.length > 1000) {
     res.status(400).json({ error: "Jenis laporan, tanggal, shift, atau alasan izin tidak valid" }); return;
   }
