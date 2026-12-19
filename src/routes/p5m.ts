@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL 
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
-  reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable, p5mResponsibilityCorrectionRequestsTable,
+  reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable, p5mResponsibilityCorrectionRequestsTable, userNotificationsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { isWithinReportDeadline } from "../lib/report-deadlines.js";
@@ -583,13 +583,30 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
             eventDate: schedule.scheduleDate, shift: coverageShift,
             supervisorUserId: actor.id, p5mSubmissionId: submission.id, assignedBy: actor.id,
           });
-          await tx.update(ftwSubmissionsTable).set({
+          const newlyAssigned = await tx.update(ftwSubmissionsTable).set({
             approvalStatus: "PENDING", assignedSupervisorUserId: actor.id,
           }).where(and(
             eq(ftwSubmissionsTable.eventDate, schedule.scheduleDate),
             eq(ftwSubmissionsTable.shift, coverageShift),
             eq(ftwSubmissionsTable.approvalStatus, "QUEUED"),
-          ));
+          )).returning({ id: ftwSubmissionsTable.id, userId: ftwSubmissionsTable.userId, nik: ftwSubmissionsTable.nik });
+          const shiftLabel = coverageShift === "DAY" ? "Shift 1" : coverageShift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+          for (const ftw of newlyAssigned) {
+            await tx.insert(userNotificationsTable).values([
+              {
+                userId: ftw.userId, type: "FTW_WAITING_APPROVAL",
+                title: "FTW menunggu approval",
+                message: `P5M untuk tanggal ${schedule.scheduleDate} · ${shiftLabel} sudah dikirim. FTW Anda sekarang menunggu approval Pengawas.`,
+                entityType: "ftw_submission", entityId: ftw.id,
+              },
+              {
+                userId: actor.id, type: "FTW_NEW_QUEUE",
+                title: "FTW baru dalam antrean approval",
+                message: `FTW dari NIK ${ftw.nik} tanggal ${schedule.scheduleDate} · ${shiftLabel} masuk ke antrean approval Anda.`,
+                entityType: "ftw_submission", entityId: ftw.id,
+              },
+            ]);
+          }
         }
       }
       const responseItems = await tx.insert(p5mSubmissionItemsTable).values(
