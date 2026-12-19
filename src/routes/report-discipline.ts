@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gte, lte, inArray, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, lte, type SQL } from "drizzle-orm";
 import {
   db, ftwSubmissionsTable, p5mSubmissionsTable, p5mSchedulesTable,
-  ftwApprovalAssignmentsTable, reportLateRequestsTable, userAccountsTable, teamMembersTable,
+  reportLateRequestsTable, userAccountsTable, teamMembersTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita } from "../lib/report-deadlines.js";
@@ -49,29 +49,24 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
 
   const ftwFilters: SQL[] = [];
   const p5mFilters: SQL[] = [];
-  const assignmentFilters: SQL[] = [];
   if (range.from) {
     ftwFilters.push(gte(ftwSubmissionsTable.eventDate, range.from));
     p5mFilters.push(gte(p5mSchedulesTable.scheduleDate, range.from));
-    assignmentFilters.push(gte(ftwApprovalAssignmentsTable.eventDate, range.from));
   }
   if (range.to) {
     ftwFilters.push(lte(ftwSubmissionsTable.eventDate, range.to));
     p5mFilters.push(lte(p5mSchedulesTable.scheduleDate, range.to));
-    assignmentFilters.push(lte(ftwApprovalAssignmentsTable.eventDate, range.to));
   }
   if (shift !== "ALL") {
     ftwFilters.push(eq(ftwSubmissionsTable.shift, shift));
     p5mFilters.push(eq(p5mSubmissionsTable.shift, shift));
-    assignmentFilters.push(eq(ftwApprovalAssignmentsTable.shift, shift));
   }
   if (actor.role === "supervisor") {
     ftwFilters.push(eq(ftwSubmissionsTable.assignedSupervisorUserId, actor.id));
     p5mFilters.push(eq(p5mSubmissionsTable.supervisorUserId, actor.id));
-    assignmentFilters.push(eq(ftwApprovalAssignmentsTable.supervisorUserId, actor.id));
   }
 
-  const [ftwRows, p5mRows, assignmentRows, lateRows] = await Promise.all([
+  const [ftwRows, p5mRows, lateRows] = await Promise.all([
     db.select({
       id: ftwSubmissionsTable.id, nik: ftwSubmissionsTable.nik, eventDate: ftwSubmissionsTable.eventDate,
       shift: ftwSubmissionsTable.shift, submittedAt: ftwSubmissionsTable.submittedAt,
@@ -91,9 +86,6 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
       .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
       .where(p5mFilters.length ? and(...p5mFilters) : undefined)
       .orderBy(desc(p5mSchedulesTable.scheduleDate), desc(p5mSubmissionsTable.submittedAt)).limit(5000),
-    db.select().from(ftwApprovalAssignmentsTable)
-      .where(assignmentFilters.length ? and(...assignmentFilters) : undefined)
-      .orderBy(asc(ftwApprovalAssignmentsTable.eventDate)).limit(5000),
     db.select().from(reportLateRequestsTable)
       .where(and(
         ...(range.from ? [gte(reportLateRequestsTable.eventDate, range.from)] : []),
@@ -124,7 +116,6 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
     ...row, shiftLabel: shiftLabel(row.shift),
     submitStatus: isOnTime(row.submittedAt, row.scheduleDate, row.shift as "DAY" | "NIGHT" | "MOBILE") ? "TEPAT_WAKTU" : "TERLAMBAT",
   }));
-  const lateRequestIds = lateRows.map(row => row.id);
   const lateRequestStatus = lateRows.map(row => ({ id: row.id, reportType: row.reportType, eventDate: row.eventDate, shiftLabel: shiftLabel(row.shift), reason: row.reason, status: row.status, reviewNote: row.reviewNote, createdAt: row.createdAt }));
   res.json({
     period, from: range.from ?? null, to: range.to ?? null,
