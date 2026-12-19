@@ -42,7 +42,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
   const toInput = typeof req.query.to === "string" ? req.query.to : "";
   const shift = typeof req.query.shift === "string" ? req.query.shift : "ALL";
   const range = dateRange(period, fromInput, toInput);
-  if (!range || (range.from && !datePattern.test(range.from)) || (range.to && !datePattern.test(range.to)) ||
+  if (!range || (period === "CUSTOM" && (!range.from || !range.to)) || (range.from && !datePattern.test(range.from)) || (range.to && !datePattern.test(range.to)) ||
       (range.from && range.to && range.from > range.to) || !["ALL", "DAY", "NIGHT", "MOBILE"].includes(shift)) {
     res.status(400).json({ error: "Filter periode atau shift tidak valid" }); return;
   }
