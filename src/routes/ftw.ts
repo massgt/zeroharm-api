@@ -64,6 +64,14 @@ router.post("/ftw/late-requests", requireAccountRoles(...readRoles), async (req,
   res.status(201).json(created);
 });
 
+router.get("/ftw/late-requests/mine", requireAccountRoles(...readRoles), async (_req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const rows = await db.select().from(reportLateRequestsTable)
+    .where(eq(reportLateRequestsTable.userId, actor.id))
+    .orderBy(desc(reportLateRequestsTable.createdAt)).limit(100);
+  res.json(rows);
+});
+
 router.get("/ftw/late-requests", requireAccountRoles("admin", "pjo"), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const status = typeof req.query.status === "string" ? req.query.status : undefined;
