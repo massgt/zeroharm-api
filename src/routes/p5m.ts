@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL 
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
-  reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable,
+  reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable, p5mResponsibilityCorrectionRequestsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { isWithinReportDeadline } from "../lib/report-deadlines.js";
@@ -620,6 +620,166 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
     }
     res.status(409).json({ error: "Laporan P5M gagal disimpan. Periksa kembali data dan coba lagi." });
   }
+});
+
+
+router.get("/p5m/responsibility-corrections/mine", requireAccountRoles("supervisor"), async (_req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const rows = await db.select().from(p5mResponsibilityCorrectionRequestsTable)
+    .where(eq(p5mResponsibilityCorrectionRequestsTable.requestedByUserId, actor.id))
+    .orderBy(desc(p5mResponsibilityCorrectionRequestsTable.createdAt)).limit(100);
+  res.json(rows);
+});
+
+router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor"), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const p5mSubmissionId = typeof req.body?.p5mSubmissionId === "string" ? req.body.p5mSubmissionId : "";
+  const currentShift = req.body?.currentShift;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (!p5mSubmissionId || !["DAY", "NIGHT", "MOBILE"].includes(currentShift) || !reason || reason.length > 1000) {
+    res.status(400).json({ error: "Laporan, shift/tim, dan alasan koreksi wajib diisi." }); return;
+  }
+  const [assignment] = await db.select().from(ftwApprovalAssignmentsTable).where(and(
+    eq(ftwApprovalAssignmentsTable.p5mSubmissionId, p5mSubmissionId),
+    eq(ftwApprovalAssignmentsTable.shift, currentShift),
+    eq(ftwApprovalAssignmentsTable.supervisorUserId, actor.id),
+  )).limit(1);
+  if (!assignment) {
+    res.status(403).json({ error: "Anda bukan penanggung jawab P5M untuk shift/tim tersebut." }); return;
+  }
+  const [existing] = await db.select().from(p5mResponsibilityCorrectionRequestsTable).where(and(
+    eq(p5mResponsibilityCorrectionRequestsTable.p5mSubmissionId, p5mSubmissionId),
+    eq(p5mResponsibilityCorrectionRequestsTable.currentShift, currentShift),
+    eq(p5mResponsibilityCorrectionRequestsTable.status, "PENDING"),
+  )).limit(1);
+  if (existing) {
+    res.status(409).json({ error: "Permintaan koreksi untuk shift/tim ini masih menunggu HSE/Admin.", request: existing }); return;
+  }
+  const [created] = await db.insert(p5mResponsibilityCorrectionRequestsTable).values({
+    p5mSubmissionId, requestedByUserId: actor.id, currentSupervisorUserId: actor.id,
+    currentShift, reason,
+  }).returning();
+  await db.insert(auditLogsTable).values({
+    actorUserId: actor.id, action: "request_p5m_responsibility_correction",
+    entityType: "p5m_responsibility_correction", entityId: created.id,
+    details: { p5mSubmissionId, currentShift, reason },
+  });
+  res.status(201).json(created);
+});
+
+router.get("/p5m/responsibility-corrections", requireAccountRoles("admin"), async (_req, res): Promise<void> => {
+  const rows = await db.select({
+    id: p5mResponsibilityCorrectionRequestsTable.id,
+    p5mSubmissionId: p5mResponsibilityCorrectionRequestsTable.p5mSubmissionId,
+    requestedByUserId: p5mResponsibilityCorrectionRequestsTable.requestedByUserId,
+    currentSupervisorUserId: p5mResponsibilityCorrectionRequestsTable.currentSupervisorUserId,
+    currentShift: p5mResponsibilityCorrectionRequestsTable.currentShift,
+    reason: p5mResponsibilityCorrectionRequestsTable.reason,
+    status: p5mResponsibilityCorrectionRequestsTable.status,
+    createdAt: p5mResponsibilityCorrectionRequestsTable.createdAt,
+    requesterNik: userAccountsTable.nik,
+    requesterName: teamMembersTable.name,
+    eventDate: p5mSchedulesTable.scheduleDate,
+    p5mShift: p5mSubmissionsTable.shift,
+  }).from(p5mResponsibilityCorrectionRequestsTable)
+    .innerJoin(p5mSubmissionsTable, eq(p5mSubmissionsTable.id, p5mResponsibilityCorrectionRequestsTable.p5mSubmissionId))
+    .innerJoin(p5mSchedulesTable, eq(p5mSchedulesTable.id, p5mSubmissionsTable.scheduleId))
+    .innerJoin(userAccountsTable, eq(userAccountsTable.id, p5mResponsibilityCorrectionRequestsTable.requestedByUserId))
+    .leftJoin(teamMembersTable, eq(teamMembersTable.nik, userAccountsTable.nik))
+    .where(eq(p5mResponsibilityCorrectionRequestsTable.status, "PENDING"))
+    .orderBy(asc(p5mResponsibilityCorrectionRequestsTable.createdAt)).limit(300);
+  const supervisors = await db.select({
+    id: userAccountsTable.id, nik: userAccountsTable.nik, name: teamMembersTable.name,
+  }).from(userAccountsTable)
+    .leftJoin(teamMembersTable, eq(teamMembersTable.nik, userAccountsTable.nik))
+    .where(and(eq(userAccountsTable.role, "supervisor"), eq(userAccountsTable.isActive, true)))
+    .orderBy(asc(teamMembersTable.name)).limit(300);
+  res.json({ requests: rows, supervisors });
+});
+
+router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const decision = req.body?.decision;
+  const reviewNote = typeof req.body?.reviewNote === "string" ? req.body.reviewNote.trim() : "";
+  const newSupervisorUserId = typeof req.body?.newSupervisorUserId === "string" ? req.body.newSupervisorUserId : "";
+  const newShift = req.body?.newShift;
+  if (!["APPROVED", "REJECTED"].includes(decision) || (decision === "REJECTED" && !reviewNote) ||
+      (decision === "APPROVED" && (!newSupervisorUserId || !["DAY", "NIGHT", "MOBILE"].includes(newShift)))) {
+    res.status(400).json({ error: "Keputusan tidak valid. Penolakan wajib disertai alasan; persetujuan wajib menentukan pengawas dan shift/tim baru." }); return;
+  }
+  const requestId = String(req.params.id);
+  const result = await db.transaction(async tx => {
+    const [request] = await tx.select().from(p5mResponsibilityCorrectionRequestsTable)
+      .where(eq(p5mResponsibilityCorrectionRequestsTable.id, requestId)).limit(1);
+    if (!request) throw new Error("NOT_FOUND");
+    if (request.status !== "PENDING") throw new Error("ALREADY_REVIEWED");
+    if (decision === "REJECTED") {
+      const [updated] = await tx.update(p5mResponsibilityCorrectionRequestsTable).set({
+        status: "REJECTED", reviewedByUserId: actor.id, reviewedAt: new Date(),
+        reviewNote, updatedAt: new Date(),
+      }).where(and(eq(p5mResponsibilityCorrectionRequestsTable.id, requestId), eq(p5mResponsibilityCorrectionRequestsTable.status, "PENDING"))).returning();
+      if (!updated) throw new Error("ALREADY_REVIEWED");
+      await tx.insert(auditLogsTable).values({
+        actorUserId: actor.id, action: "reject_p5m_responsibility_correction",
+        entityType: "p5m_responsibility_correction", entityId: requestId,
+        details: { oldSupervisorUserId: request.currentSupervisorUserId, oldShift: request.currentShift, reason: request.reason, reviewNote },
+      });
+      return updated;
+    }
+    const [newSupervisor] = await tx.select({ id: userAccountsTable.id }).from(userAccountsTable).where(and(
+      eq(userAccountsTable.id, newSupervisorUserId), eq(userAccountsTable.role, "supervisor"), eq(userAccountsTable.isActive, true),
+    )).limit(1);
+    if (!newSupervisor) throw new Error("INVALID_SUPERVISOR");
+    const [submission] = await tx.select().from(p5mSubmissionsTable)
+      .where(eq(p5mSubmissionsTable.id, request.p5mSubmissionId)).limit(1);
+    if (!submission) throw new Error("SUBMISSION_NOT_FOUND");
+    const [oldAssignment] = await tx.select().from(ftwApprovalAssignmentsTable).where(and(
+      eq(ftwApprovalAssignmentsTable.p5mSubmissionId, request.p5mSubmissionId),
+      eq(ftwApprovalAssignmentsTable.eventDate, (await tx.select({ date: p5mSchedulesTable.scheduleDate }).from(p5mSchedulesTable).where(eq(p5mSchedulesTable.id, submission.scheduleId)).limit(1))[0]?.date ?? ""),
+      eq(ftwApprovalAssignmentsTable.shift, request.currentShift),
+      eq(ftwApprovalAssignmentsTable.supervisorUserId, request.currentSupervisorUserId),
+    )).limit(1);
+    if (!oldAssignment) throw new Error("ASSIGNMENT_CHANGED");
+    await tx.delete(ftwApprovalAssignmentsTable).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
+    await tx.insert(ftwApprovalAssignmentsTable).values({
+      eventDate: oldAssignment.eventDate, shift: newShift,
+      supervisorUserId: newSupervisorUserId, p5mSubmissionId: request.p5mSubmissionId, assignedBy: actor.id,
+    });
+    if (newShift === request.currentShift) {
+      await tx.update(ftwSubmissionsTable).set({ assignedSupervisorUserId: newSupervisorUserId })
+        .where(and(eq(ftwSubmissionsTable.eventDate, oldAssignment.eventDate), eq(ftwSubmissionsTable.shift, request.currentShift),
+          eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
+    } else {
+      await tx.update(ftwSubmissionsTable).set({ approvalStatus: "QUEUED", assignedSupervisorUserId: null })
+        .where(and(eq(ftwSubmissionsTable.eventDate, oldAssignment.eventDate), eq(ftwSubmissionsTable.shift, request.currentShift),
+          eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
+      await tx.update(ftwSubmissionsTable).set({ approvalStatus: "PENDING", assignedSupervisorUserId: newSupervisorUserId })
+        .where(and(eq(ftwSubmissionsTable.eventDate, oldAssignment.eventDate), eq(ftwSubmissionsTable.shift, newShift),
+          eq(ftwSubmissionsTable.approvalStatus, "QUEUED")));
+    }
+    const [updated] = await tx.update(p5mResponsibilityCorrectionRequestsTable).set({
+      status: "APPROVED", newSupervisorUserId, newShift, reviewedByUserId: actor.id,
+      reviewedAt: new Date(), reviewNote: reviewNote || null, updatedAt: new Date(),
+    }).where(and(eq(p5mResponsibilityCorrectionRequestsTable.id, requestId), eq(p5mResponsibilityCorrectionRequestsTable.status, "PENDING"))).returning();
+    if (!updated) throw new Error("ALREADY_REVIEWED");
+    await tx.insert(auditLogsTable).values({
+      actorUserId: actor.id, action: "approve_p5m_responsibility_correction",
+      entityType: "p5m_responsibility_correction", entityId: requestId,
+      details: { p5mSubmissionId: request.p5mSubmissionId, oldSupervisorUserId: request.currentSupervisorUserId,
+        newSupervisorUserId, oldShift: request.currentShift, newShift, reason: request.reason,
+        requestedByUserId: request.requestedByUserId, reviewedByUserId: actor.id },
+    });
+    return updated;
+  }).catch(error => {
+    const message = error instanceof Error ? error.message : "";
+    if (["NOT_FOUND", "ALREADY_REVIEWED", "INVALID_SUPERVISOR", "SUBMISSION_NOT_FOUND", "ASSIGNMENT_CHANGED"].includes(message)) return { error: message };
+    throw error;
+  });
+  if ("error" in result) {
+    const status = result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? 404 : result.error === "ALREADY_REVIEWED" || result.error === "ASSIGNMENT_CHANGED" ? 409 : 400;
+    res.status(status).json({ error: result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? "Permintaan atau laporan P5M tidak ditemukan." : result.error === "ALREADY_REVIEWED" ? "Permintaan koreksi sudah diproses." : result.error === "ASSIGNMENT_CHANGED" ? "Penanggung jawab sudah berubah. Muat ulang data sebelum memproses." : "Pengawas pengganti tidak aktif atau tidak valid." }); return;
+  }
+  res.json(result);
 });
 
 export default router;
