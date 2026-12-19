@@ -237,6 +237,7 @@ export const ftwSubmissionsTable = pgTable("ftw_submissions", {
   approvedByUserId: uuid("approved_by_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
   approvedAt: timestamp("approved_at", { withTimezone: true }),
   approvalNote: text("approval_note"),
+  lateReason: text("late_reason"),
   lateRequestId: uuid("late_request_id").references(() => reportLateRequestsTable.id, { onDelete: "restrict" }),
 }, (t) => [
   unique("ftw_submissions_nik_date_shift_key").on(t.nik, t.eventDate, t.shift),
