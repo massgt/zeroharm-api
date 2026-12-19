@@ -106,6 +106,15 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
   );
   const queued = ftwRows.filter(row => row.approvalStatus === "QUEUED");
   const percent = (n: number, d: number) => d ? Math.round(n / d * 100) : 0;
+  const trendDates = [...new Set([...ftwRows.map(row => row.eventDate), ...p5mRows.map(row => row.scheduleDate)])].sort();
+  const trend = trendDates.map(date => {
+    const dailyFtw = ftwRows.filter(row => row.eventDate === date);
+    const dailyP5m = p5mRows.filter(row => row.scheduleDate === date);
+    const dailyFtwOnTime = dailyFtw.filter(row => isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE")).length;
+    const dailyP5mOnTime = dailyP5m.filter(row => isOnTime(row.submittedAt, row.scheduleDate, row.shift as "DAY" | "NIGHT" | "MOBILE")).length;
+    return { date, ftwPercent: percent(dailyFtwOnTime, dailyFtw.length), p5mPercent: percent(dailyP5mOnTime, dailyP5m.length), ftwCount: dailyFtw.length, p5mCount: dailyP5m.length };
+  });
+  const approvalLate = decided.filter(row => !isOnTime(row.approvedAt!, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
 
   const ftwData = ftwRows.map(row => ({
     ...row, shiftLabel: shiftLabel(row.shift), submitStatus: isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE") ? "TEPAT_WAKTU" : "TERLAMBAT",
@@ -126,6 +135,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
       rejected: ftwRows.filter(row => row.approvalStatus === "REJECTED").length,
       pending: ftwRows.filter(row => row.approvalStatus === "PENDING").length,
     },
+    trend, approvalLate: approvalLate.map(row => ({ ...row, shiftLabel: shiftLabel(row.shift) })),
     ftw: ftwData, p5m: p5mData, overduePending: overduePending.map(row => ({ ...row, shiftLabel: shiftLabel(row.shift) })),
     queued: queued.map(row => ({ ...row, shiftLabel: shiftLabel(row.shift) })),
     lateRequests: lateRequestStatus,
