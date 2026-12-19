@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
   ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
-  reportLateRequestsTable, ftwApprovalAssignmentsTable, userNotificationsTable,
+  reportLateRequestsTable, ftwApprovalAssignmentsTable, userNotificationsTable, userAccountsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita, isWithinReportDeadline } from "../lib/report-deadlines.js";
@@ -571,17 +571,21 @@ router.get("/ftw/history", requireAccountRoles(...readRoles), async (req, res): 
   const answers = ids.length ? await db.select().from(ftwAnswersTable).where(inArray(ftwAnswersTable.submissionId, ids)) : [];
   const niks = [...new Set(submissions.map((submission) => submission.nik))];
   const members = niks.length ? await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department }).from(teamMembersTable).where(inArray(teamMembersTable.nik, niks)) : [];
+  const approverIds = [...new Set(submissions.map((submission) => submission.approvedByUserId).filter((id): id is string => Boolean(id)))];
+  const approvers = approverIds.length ? await db.select({ id: userAccountsTable.id, username: userAccountsTable.username, nik: userAccountsTable.nik }).from(userAccountsTable).where(inArray(userAccountsTable.id, approverIds)) : [];
+  const approverNiks = approvers.map((approver) => approver.nik).filter((nik): nik is string => Boolean(nik));
+  const approverMembers = approverNiks.length ? await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan }).from(teamMembersTable).where(inArray(teamMembersTable.nik, approverNiks)) : [];
   const questionIds = [...new Set(answers.map((answer) => answer.questionId))];
   const questions = questionIds.length ? await db.select({ id: ftwQuestionsTable.id, questionText: ftwQuestionsTable.questionText, answerType: ftwQuestionsTable.answerType }).from(ftwQuestionsTable).where(inArray(ftwQuestionsTable.id, questionIds)) : [];
   const optionIds = answers.flatMap((answer) => answer.selectedOptionIds ?? []);
   const options = optionIds.length ? await db.select({ id: ftwQuestionOptionsTable.id, optionLabel: ftwQuestionOptionsTable.optionLabel }).from(ftwQuestionOptionsTable).where(inArray(ftwQuestionOptionsTable.id, optionIds)) : [];
-  const data = submissions.map((submission) => ({ ...submission, member: members.find((member) => member.nik === submission.nik) ?? null,
+  const data = submissions.map((submission) => { const deadline = getReportDeadlineWita(submission.eventDate, submission.shift); const approver = approvers.find((item) => item.id === submission.approvedByUserId); const approverMember = approver?.nik ? approverMembers.find((item) => item.nik === approver.nik) : null; return { ...submission, punctualityStatus: deadline && new Date(submission.submittedAt).getTime() <= deadline.getTime() ? "ON_TIME" : "LATE", approver: approver ? { id: approver.id, username: approver.username, nik: approver.nik, name: approverMember?.name ?? approver.username, jabatan: approverMember?.jabatan ?? null } : null, member: members.find((member) => member.nik === submission.nik) ?? null,
     answers: answers.filter((answer) => answer.submissionId === submission.id).map((answer) => ({ ...answer,
       questionText: questions.find((question) => question.id === answer.questionId)?.questionText ?? "Pertanyaan tidak ditemukan",
       answerType: questions.find((question) => question.id === answer.questionId)?.answerType ?? null,
       selectedOptionLabels: (answer.selectedOptionIds ?? []).map((id) => options.find((option) => option.id === id)?.optionLabel ?? id),
     })),
-  }));
+  }; });
   if (pagination && summary) { res.json({ data, ...pagination, summary }); return; }
   res.json(data);
 });
