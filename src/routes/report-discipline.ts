@@ -70,6 +70,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
     db.select({
       id: ftwSubmissionsTable.id, nik: ftwSubmissionsTable.nik, eventDate: ftwSubmissionsTable.eventDate,
       shift: ftwSubmissionsTable.shift, submittedAt: ftwSubmissionsTable.submittedAt,
+      lateReason: ftwSubmissionsTable.lateReason,
       approvalStatus: ftwSubmissionsTable.approvalStatus, assignedSupervisorUserId: ftwSubmissionsTable.assignedSupervisorUserId,
       approvedAt: ftwSubmissionsTable.approvedAt, approvalNote: ftwSubmissionsTable.approvalNote,
       approvedByUserId: ftwSubmissionsTable.approvedByUserId, name: teamMembersTable.name,
