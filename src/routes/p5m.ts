@@ -631,6 +631,21 @@ router.get("/p5m/responsibility-corrections/mine", requireAccountRoles("supervis
   res.json(rows);
 });
 
+router.get("/p5m/responsibility-corrections/assignments/mine", requireAccountRoles("supervisor"), async (_req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const rows = await db.select({
+    p5mSubmissionId: ftwApprovalAssignmentsTable.p5mSubmissionId,
+    eventDate: ftwApprovalAssignmentsTable.eventDate,
+    shift: ftwApprovalAssignmentsTable.shift,
+    supervisorUserId: ftwApprovalAssignmentsTable.supervisorUserId,
+    p5mSubmittedAt: p5mSubmissionsTable.submittedAt,
+  }).from(ftwApprovalAssignmentsTable)
+    .innerJoin(p5mSubmissionsTable, eq(p5mSubmissionsTable.id, ftwApprovalAssignmentsTable.p5mSubmissionId))
+    .where(eq(ftwApprovalAssignmentsTable.supervisorUserId, actor.id))
+    .orderBy(desc(ftwApprovalAssignmentsTable.eventDate), asc(ftwApprovalAssignmentsTable.shift)).limit(100);
+  res.json(rows);
+});
+
 router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor"), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const p5mSubmissionId = typeof req.body?.p5mSubmissionId === "string" ? req.body.p5mSubmissionId : "";
