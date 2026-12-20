@@ -36,7 +36,7 @@ export const userNotificationsTable = pgTable("user_notifications", {
 }, (t) => [
   index("user_notifications_user_created_idx").on(t.userId, t.createdAt),
   index("user_notifications_user_unread_idx").on(t.userId, t.readAt, t.createdAt),
-  check("user_notifications_type_check", sql`${t.type} IN ('FTW_SUBMITTED','FTW_WAITING_P5M','FTW_WAITING_APPROVAL','FTW_APPROVED','FTW_REJECTED','FTW_NEW_QUEUE')`),
+  check("user_notifications_type_check", sql`${t.type} IN ('FTW_SUBMITTED','FTW_WAITING_P5M','FTW_WAITING_APPROVAL','FTW_APPROVED','FTW_REJECTED','FTW_NEW_QUEUE','P5M_CORRECTION_REQUESTED')`),
 ]);
 
 export const auditLogsTable = pgTable("audit_logs", {
