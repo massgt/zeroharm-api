@@ -682,6 +682,10 @@ router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor")
     details: { p5mSubmissionId, currentShift, reason },
   });
 
+  const [p5mDate] = await db.select({ eventDate: p5mSchedulesTable.scheduleDate })
+    .from(p5mSubmissionsTable)
+    .innerJoin(p5mSchedulesTable, eq(p5mSchedulesTable.id, p5mSubmissionsTable.scheduleId))
+    .where(eq(p5mSubmissionsTable.id, p5mSubmissionId)).limit(1);
   const hseAccounts = await db.select({ id: userAccountsTable.id })
     .from(userAccountsTable)
     .where(and(eq(userAccountsTable.role, "admin"), eq(userAccountsTable.isActive, true)));
@@ -691,7 +695,7 @@ router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor")
       userId: account.id,
       type: "P5M_CORRECTION_REQUESTED",
       title: "Permintaan koreksi P5M baru",
-      message: `${actor.nik} mengajukan koreksi penanggung jawab P5M tanggal ${assignment.eventDate} · ${shiftLabel}. Alasan: ${reason}`,
+      message: `${actor.nik} mengajukan koreksi penanggung jawab P5M tanggal ${p5mDate?.eventDate ?? "—"} · ${shiftLabel}. Alasan: ${reason}`,
       entityType: "p5m_responsibility_correction",
       entityId: created.id,
     })));
