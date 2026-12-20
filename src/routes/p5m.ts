@@ -860,9 +860,15 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
         userId: ftwSubmissionsTable.userId,
         nik: ftwSubmissionsTable.nik,
       });
+      const assignedNiks = [...new Set(newlyAssigned.map(item => item.nik))];
+      const assignedMembers = assignedNiks.length ? await tx.select({
+        nik: teamMembersTable.nik,
+        name: teamMembersTable.name,
+      }).from(teamMembersTable).where(inArray(teamMembersTable.nik, assignedNiks)) : [];
 
       const shiftLabel = newShift === "DAY" ? "Shift 1" : newShift === "MOBILE" ? "Tim Mobile" : "Shift 2";
       for (const ftw of newlyAssigned) {
+        const personnelName = assignedMembers.find(member => member.nik === ftw.nik)?.name ?? "Personel";
         await tx.insert(userNotificationsTable).values([
           {
             userId: ftw.userId,
@@ -876,7 +882,7 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
             userId: newSupervisorUserId,
             type: "FTW_NEW_QUEUE",
             title: "FTW baru dalam antrean approval",
-            message: `FTW dari NIK ${ftw.nik} tanggal ${schedule.date} · ${shiftLabel} masuk ke antrean approval Anda.`,
+            message: `FTW dari ${personnelName} tanggal ${schedule.date} · ${shiftLabel} masuk ke antrean approval Anda.`,
             entityType: "ftw_submission",
             entityId: ftw.id,
           },
