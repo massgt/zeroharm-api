@@ -107,6 +107,23 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
   res.status(201).json({ agenda });
 });
 
+
+router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+  const agenda = await getAgendaForEdit(req.params.agendaId);
+  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
+  const questions = await db.select({
+    id: safetyTalkQuestionsTable.id,
+    sequenceNo: safetyTalkQuestionsTable.sequenceNo,
+    questionText: safetyTalkQuestionsTable.questionText,
+    options: safetyTalkQuestionsTable.options,
+    correctOptionKey: safetyTalkQuestionsTable.correctOptionKey,
+    weight: safetyTalkQuestionsTable.weight,
+  }).from(safetyTalkQuestionsTable)
+    .where(eq(safetyTalkQuestionsTable.agendaId, agenda.id))
+    .orderBy(asc(safetyTalkQuestionsTable.sequenceNo));
+  res.json({ questions });
+});
+
 router.put("/agendas/:agendaId/questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
   const agendaId = req.params.agendaId;
   const agenda = await getAgendaForEdit(agendaId);
