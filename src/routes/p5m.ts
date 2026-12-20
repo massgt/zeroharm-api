@@ -681,6 +681,21 @@ router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor")
     entityType: "p5m_responsibility_correction", entityId: created.id,
     details: { p5mSubmissionId, currentShift, reason },
   });
+
+  const hseAccounts = await db.select({ id: userAccountsTable.id })
+    .from(userAccountsTable)
+    .where(and(eq(userAccountsTable.role, "admin"), eq(userAccountsTable.isActive, true)));
+  if (hseAccounts.length > 0) {
+    const shiftLabel = currentShift === "DAY" ? "Shift 1" : currentShift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+    await db.insert(userNotificationsTable).values(hseAccounts.map((account) => ({
+      userId: account.id,
+      type: "P5M_CORRECTION_REQUESTED",
+      title: "Permintaan koreksi P5M baru",
+      message: `${actor.nik} mengajukan koreksi penanggung jawab P5M tanggal ${assignment.eventDate} · ${shiftLabel}. Alasan: ${reason}`,
+      entityType: "p5m_responsibility_correction",
+      entityId: created.id,
+    })));
+  }
   res.status(201).json(created);
 });
 
