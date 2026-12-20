@@ -177,7 +177,7 @@ router.post("/agendas/:agendaId/questions/import", requireAccountRoles(...manage
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Soal tidak dapat diubah setelah agenda dipublikasikan." }); return; }
   if (!req.file) { res.status(400).json({ error: "File Excel belum dipilih." }); return; }
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(req.file.buffer);
+  await workbook.xlsx.load(Buffer.from(req.file.buffer) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   const sheet = workbook.getWorksheet("Soal") ?? workbook.worksheets[0];
   if (!sheet || sheet.rowCount < 6) { res.status(400).json({ error: "File harus berisi minimal 5 soal di bawah baris header." }); return; }
   const parsed: QuestionInput[] = [];
