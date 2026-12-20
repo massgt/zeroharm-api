@@ -177,7 +177,7 @@ router.post("/agendas/:agendaId/questions/import", requireAccountRoles(...manage
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Soal tidak dapat diubah setelah agenda dipublikasikan." }); return; }
   if (!req.file) { res.status(400).json({ error: "File Excel belum dipilih." }); return; }
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(new Uint8Array(req.file.buffer));
+  await workbook.xlsx.load(req.file.buffer);
   const sheet = workbook.getWorksheet("Soal") ?? workbook.worksheets[0];
   if (!sheet || sheet.rowCount < 6) { res.status(400).json({ error: "File harus berisi minimal 5 soal di bawah baris header." }); return; }
   const parsed: QuestionInput[] = [];
@@ -272,7 +272,7 @@ router.post("/agendas/:agendaId/submit", requireAccountRoles("worker"), async (r
   }
   let totalWeight = 0;
   let earnedWeight = 0;
-  const answerRows = [];
+  const answerRows: Array<Omit<typeof safetyTalkAnswersTable.$inferInsert, "participantId">> = [];
   for (const question of questions) {
     const selectedOptionKey = answersById.get(question.id);
     const options = question.options as SafetyTalkQuestionOption[];
