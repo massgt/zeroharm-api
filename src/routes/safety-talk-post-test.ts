@@ -109,7 +109,7 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
 
 
 router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
-  const agenda = await getAgendaForEdit(req.params.agendaId);
+  const agenda = await getAgendaForEdit(String(req.params.agendaId));
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   const questions = await db.select({
     id: safetyTalkQuestionsTable.id,
@@ -125,7 +125,7 @@ router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...manager
 });
 
 router.put("/agendas/:agendaId/questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
-  const agendaId = req.params.agendaId;
+  const agendaId = String(req.params.agendaId);
   const agenda = await getAgendaForEdit(agendaId);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Soal tidak dapat diubah setelah agenda dipublikasikan." }); return; }
@@ -171,13 +171,13 @@ router.get("/agendas/:agendaId/questions/template", requireAccountRoles(...manag
 });
 
 router.post("/agendas/:agendaId/questions/import", requireAccountRoles(...managerRoles), upload.single("file"), async (req, res): Promise<void> => {
-  const agendaId = req.params.agendaId;
+  const agendaId = String(req.params.agendaId);
   const agenda = await getAgendaForEdit(agendaId);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Soal tidak dapat diubah setelah agenda dipublikasikan." }); return; }
   if (!req.file) { res.status(400).json({ error: "File Excel belum dipilih." }); return; }
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(req.file.buffer);
+  await workbook.xlsx.load(new Uint8Array(req.file.buffer));
   const sheet = workbook.getWorksheet("Soal") ?? workbook.worksheets[0];
   if (!sheet || sheet.rowCount < 6) { res.status(400).json({ error: "File harus berisi minimal 5 soal di bawah baris header." }); return; }
   const parsed: QuestionInput[] = [];
@@ -217,7 +217,7 @@ router.post("/agendas/:agendaId/questions/import", requireAccountRoles(...manage
 });
 
 router.post("/agendas/:agendaId/publish", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
-  const agendaId = req.params.agendaId;
+  const agendaId = String(req.params.agendaId);
   const agenda = await getAgendaForEdit(agendaId);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Agenda bukan berstatus Draft." }); return; }
@@ -233,7 +233,7 @@ router.post("/agendas/:agendaId/publish", requireAccountRoles(...managerRoles), 
 });
 
 router.get("/agendas/:agendaId/questions", requireAccountRoles("admin", "pjo", "supervisor", "worker"), async (req, res): Promise<void> => {
-  const [agenda] = await db.select().from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, req.params.agendaId)).limit(1);
+  const [agenda] = await db.select().from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
   if (!agenda || agenda.status !== "PUBLISHED") { res.status(404).json({ error: "Agenda tidak ditemukan atau belum dipublikasikan." }); return; }
   const questions = await db.select({
     id: safetyTalkQuestionsTable.id,
@@ -249,7 +249,7 @@ router.get("/agendas/:agendaId/questions", requireAccountRoles("admin", "pjo", "
 
 router.post("/agendas/:agendaId/submit", requireAccountRoles("worker"), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
-  const agendaId = req.params.agendaId;
+  const agendaId = String(req.params.agendaId);
   const [agenda] = await db.select().from(safetyTalkAgendasTable)
     .where(and(eq(safetyTalkAgendasTable.id, agendaId), eq(safetyTalkAgendasTable.status, "PUBLISHED"))).limit(1);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan atau belum dipublikasikan." }); return; }
@@ -316,7 +316,7 @@ router.post("/agendas/:agendaId/submit", requireAccountRoles("worker"), async (r
 router.get("/agendas/:agendaId/my-result", requireAccountRoles("worker"), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const [participant] = await db.select().from(safetyTalkParticipantsTable)
-    .where(and(eq(safetyTalkParticipantsTable.agendaId, req.params.agendaId), eq(safetyTalkParticipantsTable.userId, actor.id))).limit(1);
+    .where(and(eq(safetyTalkParticipantsTable.agendaId, String(req.params.agendaId)), eq(safetyTalkParticipantsTable.userId, actor.id))).limit(1);
   if (!participant) { res.status(404).json({ error: "Hasil Post Test belum tersedia." }); return; }
   const answers = await db.select().from(safetyTalkAnswersTable)
     .where(eq(safetyTalkAnswersTable.participantId, participant.id));
@@ -325,7 +325,7 @@ router.get("/agendas/:agendaId/my-result", requireAccountRoles("worker"), async 
 
 router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
   const [agenda] = await db.select().from(safetyTalkAgendasTable)
-    .where(eq(safetyTalkAgendasTable.id, req.params.agendaId)).limit(1);
+    .where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   const participants = await db.select().from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agenda.id))
@@ -338,7 +338,7 @@ router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), as
 
 router.get("/agendas/:agendaId/export", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
   const [agenda] = await db.select().from(safetyTalkAgendasTable)
-    .where(eq(safetyTalkAgendasTable.id, req.params.agendaId)).limit(1);
+    .where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   const participants = await db.select().from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agenda.id))
