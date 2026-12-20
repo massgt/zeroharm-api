@@ -6,3 +6,4 @@ export * from "./report-entries.js";
 export * from "./safety-campaigns.js";
 export * from "./safety-campaign-images.js";
 export * from "./operations.js";
+export * from "./safety-talk-post-test.js";
