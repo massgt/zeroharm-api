@@ -784,34 +784,103 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
         supervisorUserId: newSupervisorUserId, assignedBy: actor.id,
       }).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
       await tx.update(ftwSubmissionsTable).set({ assignedSupervisorUserId: newSupervisorUserId })
-        .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, request.currentShift),
-          eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
+        .where(and(
+          eq(ftwSubmissionsTable.eventDate, schedule.date),
+          eq(ftwSubmissionsTable.shift, request.currentShift),
+          eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId),
+          eq(ftwSubmissionsTable.approvalStatus, "PENDING"),
+        ));
     } else {
+      // A correction changes the P5M report's actual shift, not only its approval assignment.
+      // Do not move a report when the requested assignment is only an additional coverage shift.
+      if (submission.shift !== request.currentShift) throw new Error("SUBMISSION_SHIFT_CHANGED");
+
+      const [targetSubmission] = await tx.select({ id: p5mSubmissionsTable.id }).from(p5mSubmissionsTable)
+        .where(and(
+          eq(p5mSubmissionsTable.scheduleId, submission.scheduleId),
+          eq(p5mSubmissionsTable.shift, newShift),
+        )).limit(1);
+      if (targetSubmission && targetSubmission.id !== submission.id) throw new Error("TARGET_SHIFT_HAS_P5M");
+
       const [targetAssignment] = await tx.select().from(ftwApprovalAssignmentsTable).where(and(
-        eq(ftwApprovalAssignmentsTable.eventDate, schedule.date), eq(ftwApprovalAssignmentsTable.shift, newShift),
+        eq(ftwApprovalAssignmentsTable.eventDate, schedule.date),
+        eq(ftwApprovalAssignmentsTable.shift, newShift),
       )).limit(1);
-      if (targetAssignment && targetAssignment.p5mSubmissionId !== request.p5mSubmissionId) throw new Error("TARGET_SHIFT_ASSIGNED");
+      if (targetAssignment && targetAssignment.p5mSubmissionId !== request.p5mSubmissionId) {
+        throw new Error("TARGET_SHIFT_ASSIGNED");
+      }
+
+      // Release the old shift's pending FTW reports. Their original shift remains unchanged.
+      await tx.update(ftwSubmissionsTable).set({
+        approvalStatus: "QUEUED",
+        assignedSupervisorUserId: null,
+      }).where(and(
+        eq(ftwSubmissionsTable.eventDate, schedule.date),
+        eq(ftwSubmissionsTable.shift, request.currentShift),
+        eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId),
+        eq(ftwSubmissionsTable.approvalStatus, "PENDING"),
+      ));
+
       await tx.delete(ftwApprovalAssignmentsTable).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
+
       if (targetAssignment) {
         await tx.update(ftwApprovalAssignmentsTable).set({
-          supervisorUserId: newSupervisorUserId, assignedBy: actor.id,
+          supervisorUserId: newSupervisorUserId,
+          assignedBy: actor.id,
         }).where(eq(ftwApprovalAssignmentsTable.id, targetAssignment.id));
       } else {
         await tx.insert(ftwApprovalAssignmentsTable).values({
-          eventDate: schedule.date, shift: newShift,
-          supervisorUserId: newSupervisorUserId, p5mSubmissionId: request.p5mSubmissionId, assignedBy: actor.id,
+          eventDate: schedule.date,
+          shift: newShift,
+          supervisorUserId: newSupervisorUserId,
+          p5mSubmissionId: request.p5mSubmissionId,
+          assignedBy: actor.id,
         });
       }
-      await tx.update(ftwSubmissionsTable).set({ approvalStatus: "QUEUED", assignedSupervisorUserId: null })
-        .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, request.currentShift),
-          eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
-      await tx.update(ftwSubmissionsTable).set({ approvalStatus: "PENDING", assignedSupervisorUserId: newSupervisorUserId })
-        .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, newShift),
-          eq(ftwSubmissionsTable.approvalStatus, "QUEUED")));
-      if (targetAssignment) {
-        await tx.update(ftwSubmissionsTable).set({ assignedSupervisorUserId: newSupervisorUserId })
-          .where(and(eq(ftwSubmissionsTable.eventDate, schedule.date), eq(ftwSubmissionsTable.shift, newShift),
-            eq(ftwSubmissionsTable.assignedSupervisorUserId, targetAssignment.supervisorUserId), eq(ftwSubmissionsTable.approvalStatus, "PENDING")));
+
+      const [movedSubmission] = await tx.update(p5mSubmissionsTable).set({
+        shift: newShift,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(p5mSubmissionsTable.id, request.p5mSubmissionId),
+        eq(p5mSubmissionsTable.shift, request.currentShift),
+      )).returning({ id: p5mSubmissionsTable.id });
+      if (!movedSubmission) throw new Error("SUBMISSION_SHIFT_CHANGED");
+
+      // FTW already queued for the destination shift can now be assigned to its new P5M owner.
+      const newlyAssigned = await tx.update(ftwSubmissionsTable).set({
+        approvalStatus: "PENDING",
+        assignedSupervisorUserId: newSupervisorUserId,
+      }).where(and(
+        eq(ftwSubmissionsTable.eventDate, schedule.date),
+        eq(ftwSubmissionsTable.shift, newShift),
+        eq(ftwSubmissionsTable.approvalStatus, "QUEUED"),
+      )).returning({
+        id: ftwSubmissionsTable.id,
+        userId: ftwSubmissionsTable.userId,
+        nik: ftwSubmissionsTable.nik,
+      });
+
+      const shiftLabel = newShift === "DAY" ? "Shift 1" : newShift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+      for (const ftw of newlyAssigned) {
+        await tx.insert(userNotificationsTable).values([
+          {
+            userId: ftw.userId,
+            type: "FTW_WAITING_APPROVAL",
+            title: "FTW menunggu approval",
+            message: `P5M untuk tanggal ${schedule.date} · ${shiftLabel} sudah dikirim. FTW Anda sekarang menunggu approval Pengawas.`,
+            entityType: "ftw_submission",
+            entityId: ftw.id,
+          },
+          {
+            userId: newSupervisorUserId,
+            type: "FTW_NEW_QUEUE",
+            title: "FTW baru dalam antrean approval",
+            message: `FTW dari NIK ${ftw.nik} tanggal ${schedule.date} · ${shiftLabel} masuk ke antrean approval Anda.`,
+            entityType: "ftw_submission",
+            entityId: ftw.id,
+          },
+        ]);
       }
     }
     const [updated] = await tx.update(p5mResponsibilityCorrectionRequestsTable).set({
@@ -829,7 +898,7 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
     return updated;
   }).catch(error => {
     const message = error instanceof Error ? error.message : "";
-    if (["NOT_FOUND", "ALREADY_REVIEWED", "INVALID_SUPERVISOR", "SUBMISSION_NOT_FOUND", "ASSIGNMENT_CHANGED", "TARGET_SHIFT_ASSIGNED"].includes(message)) return { error: message };
+    if (["NOT_FOUND", "ALREADY_REVIEWED", "INVALID_SUPERVISOR", "SUBMISSION_NOT_FOUND", "ASSIGNMENT_CHANGED", "TARGET_SHIFT_ASSIGNED", "TARGET_SHIFT_HAS_P5M", "SUBMISSION_SHIFT_CHANGED"].includes(message)) return { error: message };
     throw error;
   });
   if ("error" in result) {
