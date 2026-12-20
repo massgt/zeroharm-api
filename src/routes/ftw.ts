@@ -374,8 +374,8 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
     return;
   }
   const [member] = await db.select({
-    nik: teamMembersTable.nik, category: teamMembersTable.ftwCategory,
-    isActive: teamMembersTable.isActive,
+    nik: teamMembersTable.nik, name: teamMembersTable.name,
+    category: teamMembersTable.ftwCategory, isActive: teamMembersTable.isActive,
   }).from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
   if (!member || !member.isActive) {
     res.status(403).json({ error: "Personel tidak aktif atau tidak ditemukan" });
@@ -487,7 +487,7 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
         await tx.insert(userNotificationsTable).values({
           userId: assignment.supervisorUserId, type: "FTW_NEW_QUEUE",
           title: "FTW baru dalam antrean approval",
-          message: `Ada FTW baru dari NIK ${member.nik} tanggal ${eventDate} · ${shiftLabel} yang menunggu approval Anda.`,
+          message: `Ada FTW baru dari ${member.name ?? "Personel"} tanggal ${eventDate} · ${shiftLabel} yang menunggu approval Anda.`,
           entityType: "ftw_submission", entityId: submission.id,
         });
       }
