@@ -575,8 +575,14 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
             eq(ftwSubmissionsTable.shift, coverageShift),
             eq(ftwSubmissionsTable.approvalStatus, "QUEUED"),
           )).returning({ id: ftwSubmissionsTable.id, userId: ftwSubmissionsTable.userId, nik: ftwSubmissionsTable.nik });
+          const assignedNiks = [...new Set(newlyAssigned.map(item => item.nik))];
+          const assignedMembers = assignedNiks.length ? await tx.select({
+            nik: teamMembersTable.nik,
+            name: teamMembersTable.name,
+          }).from(teamMembersTable).where(inArray(teamMembersTable.nik, assignedNiks)) : [];
           const shiftLabel = coverageShift === "DAY" ? "Shift 1" : coverageShift === "MOBILE" ? "Tim Mobile" : "Shift 2";
           for (const ftw of newlyAssigned) {
+            const personnelName = assignedMembers.find(member => member.nik === ftw.nik)?.name ?? "Personel";
             await tx.insert(userNotificationsTable).values([
               {
                 userId: ftw.userId, type: "FTW_WAITING_APPROVAL",
@@ -587,7 +593,7 @@ router.post("/p5m/submissions", requireAccountRoles(...reportingRoles), async (r
               {
                 userId: actor.id, type: "FTW_NEW_QUEUE",
                 title: "FTW baru dalam antrean approval",
-                message: `FTW dari NIK ${ftw.nik} tanggal ${schedule.scheduleDate} · ${shiftLabel} masuk ke antrean approval Anda.`,
+                message: `FTW dari ${personnelName} tanggal ${schedule.scheduleDate} · ${shiftLabel} masuk ke antrean approval Anda.`,
                 entityType: "ftw_submission", entityId: ftw.id,
               },
             ]);
@@ -686,6 +692,8 @@ router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor")
     .from(p5mSubmissionsTable)
     .innerJoin(p5mSchedulesTable, eq(p5mSchedulesTable.id, p5mSubmissionsTable.scheduleId))
     .where(eq(p5mSubmissionsTable.id, p5mSubmissionId)).limit(1);
+  const [requester] = await db.select({ name: teamMembersTable.name })
+    .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik!)).limit(1);
   const hseAccounts = await db.select({ id: userAccountsTable.id })
     .from(userAccountsTable)
     .where(and(eq(userAccountsTable.role, "admin"), eq(userAccountsTable.isActive, true)));
@@ -695,7 +703,7 @@ router.post("/p5m/responsibility-corrections", requireAccountRoles("supervisor")
       userId: account.id,
       type: "P5M_CORRECTION_REQUESTED",
       title: "Permintaan koreksi P5M baru",
-      message: `${actor.nik} mengajukan koreksi penanggung jawab P5M tanggal ${p5mDate?.eventDate ?? "—"} · ${shiftLabel}. Alasan: ${reason}`,
+      message: `${requester?.name ?? "Pengawas"} mengajukan koreksi penanggung jawab P5M tanggal ${p5mDate?.eventDate ?? "—"} · ${shiftLabel}. Alasan: ${reason}`,
       entityType: "p5m_responsibility_correction",
       entityId: created.id,
     })));
