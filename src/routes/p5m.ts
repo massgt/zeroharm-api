@@ -811,7 +811,7 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
       }
 
       // Release the old shift's pending FTW reports. Their original shift remains unchanged.
-      await tx.update(ftwSubmissionsTable).set({
+      const releasedFtw = await tx.update(ftwSubmissionsTable).set({
         approvalStatus: "QUEUED",
         assignedSupervisorUserId: null,
       }).where(and(
@@ -819,7 +819,22 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
         eq(ftwSubmissionsTable.shift, request.currentShift),
         eq(ftwSubmissionsTable.assignedSupervisorUserId, request.currentSupervisorUserId),
         eq(ftwSubmissionsTable.approvalStatus, "PENDING"),
-      ));
+      )).returning({
+        id: ftwSubmissionsTable.id,
+        userId: ftwSubmissionsTable.userId,
+      });
+
+      if (releasedFtw.length) {
+        const oldShiftLabel = request.currentShift === "DAY" ? "Shift 1" : request.currentShift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+        await tx.insert(userNotificationsTable).values(releasedFtw.map(ftw => ({
+          userId: ftw.userId,
+          type: "FTW_WAITING_P5M",
+          title: "FTW menunggu penanggung jawab P5M",
+          message: `FTW tanggal ${schedule.date} · ${oldShiftLabel} tetap tersimpan. Penanggung jawab P5M sedang diperbarui dan FTW akan diteruskan ke Pengawas setelah P5M shift ini tersedia.`,
+          entityType: "ftw_submission",
+          entityId: ftw.id,
+        })));
+      }
 
       await tx.delete(ftwApprovalAssignmentsTable).where(eq(ftwApprovalAssignmentsTable.id, oldAssignment.id));
 
