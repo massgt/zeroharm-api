@@ -902,8 +902,8 @@ router.patch("/p5m/responsibility-corrections/:id/review", requireAccountRoles("
     throw error;
   });
   if ("error" in result) {
-    const status = result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? 404 : result.error === "ALREADY_REVIEWED" || result.error === "ASSIGNMENT_CHANGED" || result.error === "TARGET_SHIFT_ASSIGNED" ? 409 : 400;
-    res.status(status).json({ error: result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? "Permintaan atau laporan P5M tidak ditemukan." : result.error === "ALREADY_REVIEWED" ? "Permintaan koreksi sudah diproses." : result.error === "ASSIGNMENT_CHANGED" ? "Penanggung jawab sudah berubah. Muat ulang data sebelum memproses." : result.error === "TARGET_SHIFT_ASSIGNED" ? "Shift/tim tujuan sudah memiliki penanggung jawab P5M lain." : "Pengawas pengganti tidak aktif atau tidak valid." }); return;
+    const status = result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? 404 : result.error === "ALREADY_REVIEWED" || result.error === "ASSIGNMENT_CHANGED" || result.error === "TARGET_SHIFT_ASSIGNED" || result.error === "TARGET_SHIFT_HAS_P5M" || result.error === "SUBMISSION_SHIFT_CHANGED" ? 409 : 400;
+    res.status(status).json({ error: result.error === "NOT_FOUND" || result.error === "SUBMISSION_NOT_FOUND" ? "Permintaan atau laporan P5M tidak ditemukan." : result.error === "ALREADY_REVIEWED" ? "Permintaan koreksi sudah diproses." : result.error === "ASSIGNMENT_CHANGED" ? "Penanggung jawab sudah berubah. Muat ulang data sebelum memproses." : result.error === "TARGET_SHIFT_ASSIGNED" || result.error === "TARGET_SHIFT_HAS_P5M" ? "Shift/tim tujuan sudah memiliki laporan atau penanggung jawab P5M lain." : result.error === "SUBMISSION_SHIFT_CHANGED" ? "Shift laporan P5M sudah berubah atau permintaan koreksi tidak sesuai dengan shift laporan. Muat ulang data." : "Pengawas pengganti tidak aktif atau tidak valid." }); return;
   }
   res.json(result);
 });
