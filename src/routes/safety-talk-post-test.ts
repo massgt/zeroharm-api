@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import multer from "multer";
 import ExcelJS from "exceljs";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   db,
   safetyTalkAgendasTable,
@@ -71,6 +71,7 @@ router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker
     eventDate: safetyTalkAgendasTable.eventDate,
     shift: safetyTalkAgendasTable.shift,
     status: safetyTalkAgendasTable.status,
+    qrToken: safetyTalkAgendasTable.qrToken,
     createdByRole: safetyTalkAgendasTable.createdByRole,
     createdAt: safetyTalkAgendasTable.createdAt,
     publishedAt: safetyTalkAgendasTable.publishedAt,
