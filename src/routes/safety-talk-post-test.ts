@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import multer from "multer";
 import ExcelJS from "exceljs";
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
 import {
   db,
   safetyTalkAgendasTable,
@@ -443,6 +443,41 @@ router.get("/agendas/:agendaId/my-result", requireAccountRoles(...participantRol
   const answers = await db.select().from(safetyTalkAnswersTable)
     .where(eq(safetyTalkAnswersTable.participantId, participant.id));
   res.json({ participant, answers });
+});
+
+router.get("/reports", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const from = typeof req.query.from === "string" ? req.query.from : "";
+  const to = typeof req.query.to === "string" ? req.query.to : "";
+  if ((from && !/^\\d{4}-\\d{2}-\\d{2}$/.test(from)) || (to && !/^\\d{4}-\\d{2}-\\d{2}$/.test(to))) {
+    res.status(400).json({ error: "Format tanggal laporan tidak valid." }); return;
+  }
+  const agendaConditions = [];
+  if (from) agendaConditions.push(gte(safetyTalkAgendasTable.eventDate, from));
+  if (to) agendaConditions.push(lte(safetyTalkAgendasTable.eventDate, to));
+  const agendas = await db.select().from(safetyTalkAgendasTable)
+    .where(agendaConditions.length ? and(...agendaConditions) : undefined)
+    .orderBy(desc(safetyTalkAgendasTable.eventDate), desc(safetyTalkAgendasTable.createdAt))
+    .limit(2000);
+  const agendaIds = agendas.map((agenda) => agenda.id);
+  const participants = agendaIds.length ? await db.select().from(safetyTalkParticipantsTable)
+    .where(inArray(safetyTalkParticipantsTable.agendaId, agendaIds))
+    .orderBy(desc(safetyTalkParticipantsTable.submittedAt)) : [];
+  const participantIds = participants.map((participant) => participant.id);
+  const answers = participantIds.length ? await db.select().from(safetyTalkAnswersTable)
+    .where(inArray(safetyTalkAnswersTable.participantId, participantIds)) : [];
+  const nicks = [...new Set(participants.map((participant) => participant.nik))];
+  const members = nicks.length ? await db.select({ nik: teamMembersTable.nik, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department })
+    .from(teamMembersTable).where(inArray(teamMembersTable.nik, nicks)) : [];
+  const memberByNik = new Map(members.map((member) => [member.nik, member]));
+  res.json({
+    agendas,
+    participants: participants.map((participant) => ({
+      ...participant,
+      jabatan: memberByNik.get(participant.nik)?.jabatan ?? "-",
+      department: memberByNik.get(participant.nik)?.department ?? "-",
+    })),
+    answers,
+  });
 });
 
 router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
