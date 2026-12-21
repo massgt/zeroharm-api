@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import multer from "multer";
 import ExcelJS from "exceljs";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import {
   db,
   safetyTalkAgendasTable,
@@ -54,11 +54,44 @@ function cleanQuestion(input: QuestionInput): QuestionInput {
   };
 }
 
-async function getAgendaForEdit(agendaId: string) {
+async function getAgendaForEdit(agendaId: string, actor: AccountSession) {
   const [agenda] = await db.select().from(safetyTalkAgendasTable)
     .where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
-  return agenda;
+  if (!agenda) return undefined;
+  if (actor.role === "admin" || agenda.createdByUserId === actor.id) return agenda;
+  if (actor.role === "supervisor" && actor.nik && agenda.speakerNik === actor.nik) return agenda;
+  return undefined;
 }
+
+
+// Speaker directory: PIC SAP entries for the dropdown, plus NIK lookup for non-PIC-SAP employees.
+router.get("/speakers", requireAccountRoles(...managerRoles), async (_req, res): Promise<void> => {
+  const speakers = await db.select({
+    nik: teamMembersTable.nik,
+    name: teamMembersTable.name,
+    jabatan: teamMembersTable.jabatan,
+    department: teamMembersTable.department,
+  }).from(teamMembersTable)
+    .where(and(eq(teamMembersTable.isActive, true), eq(teamMembersTable.isSapParticipant, true)))
+    .orderBy(asc(teamMembersTable.name))
+    .limit(2000);
+  res.json({ speakers });
+});
+
+router.get("/speakers/lookup", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+  const nik = typeof req.query.nik === "string" ? req.query.nik.trim() : "";
+  if (!nik) { res.status(400).json({ error: "NIK wajib diisi." }); return; }
+  const [speaker] = await db.select({
+    nik: teamMembersTable.nik,
+    name: teamMembersTable.name,
+    jabatan: teamMembersTable.jabatan,
+    department: teamMembersTable.department,
+  }).from(teamMembersTable)
+    .where(and(eq(teamMembersTable.nik, nik), eq(teamMembersTable.isActive, true)))
+    .limit(1);
+  if (!speaker) { res.status(404).json({ error: "NIK tidak ditemukan atau karyawan tidak aktif." }); return; }
+  res.json({ speaker });
+});
 
 router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker"), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
@@ -67,6 +100,7 @@ router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker
     title: safetyTalkAgendasTable.title,
     description: safetyTalkAgendasTable.description,
     speakerName: safetyTalkAgendasTable.speakerName,
+    speakerNik: safetyTalkAgendasTable.speakerNik,
     speakerPosition: safetyTalkAgendasTable.speakerPosition,
     eventDate: safetyTalkAgendasTable.eventDate,
     shift: safetyTalkAgendasTable.shift,
@@ -76,7 +110,13 @@ router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker
     createdAt: safetyTalkAgendasTable.createdAt,
     publishedAt: safetyTalkAgendasTable.publishedAt,
   }).from(safetyTalkAgendasTable)
-    .where(actor.role === "worker" ? eq(safetyTalkAgendasTable.status, "PUBLISHED") : undefined)
+    .where(actor.role === "admin"
+      ? undefined
+      : actor.role === "worker"
+        ? eq(safetyTalkAgendasTable.status, "PUBLISHED")
+        : actor.role === "supervisor" && actor.nik
+          ? and(or(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.speakerNik, actor.nik)), eq(safetyTalkAgendasTable.status, "DRAFT"))
+          : and(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.status, "DRAFT")))
     .orderBy(desc(safetyTalkAgendasTable.eventDate), desc(safetyTalkAgendasTable.createdAt))
     .limit(500);
   res.json({ agendas: rows });
@@ -86,13 +126,16 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
   const actor = res.locals.account as AccountSession;
   const body = req.body as Record<string, unknown>;
   const title = typeof body.title === "string" ? body.title.trim() : "";
-  const speakerName = typeof body.speakerName === "string" ? body.speakerName.trim() : "";
+  const speakerNik = typeof body.speakerNik === "string" ? body.speakerNik.trim() : "";
   const eventDate = typeof body.eventDate === "string" ? body.eventDate : "";
   const shift = typeof body.shift === "string" ? body.shift : "";
   if (!title || !speakerName || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
-    res.status(400).json({ error: "Judul, nama pembicara, tanggal, dan shift wajib diisi dengan format yang benar." });
+    res.status(400).json({ error: "Judul materi, NIK pembicara, tanggal, dan shift wajib diisi dengan format yang benar." });
     return;
   }
+  const [speaker] = await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan })
+    .from(teamMembersTable).where(and(eq(teamMembersTable.nik, speakerNik), eq(teamMembersTable.isActive, true))).limit(1);
+  if (!speaker) { res.status(400).json({ error: "NIK pembicara tidak ditemukan atau tidak aktif pada data karyawan." }); return; }
   const [agenda] = await db.insert(safetyTalkAgendasTable).values({
     title,
     description: typeof body.description === "string" ? body.description.trim() || null : null,
@@ -109,7 +152,7 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
 
 
 router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
-  const agenda = await getAgendaForEdit(String(req.params.agendaId));
+  const agenda = await getAgendaForEdit(String(req.params.agendaId), res.locals.account as AccountSession);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   const questions = await db.select({
     id: safetyTalkQuestionsTable.id,
@@ -126,7 +169,7 @@ router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...manager
 
 router.put("/agendas/:agendaId/questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
   const agendaId = String(req.params.agendaId);
-  const agenda = await getAgendaForEdit(agendaId);
+  const agenda = await getAgendaForEdit(agendaId, res.locals.account as AccountSession);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Soal tidak dapat diubah setelah agenda dipublikasikan." }); return; }
   const questions = req.body?.questions;
