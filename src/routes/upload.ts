@@ -2120,7 +2120,37 @@ router.post(
 					targetOpkFatigue: 0,
 					targetOpkLototo: 0,
 				},
+				TE: {
+					targetTta: 0,
+					targetHazard: 0,
+					targetInspeksi: 0,
+					targetObservasi: 0,
+					targetOpkKeberadaanPengawas: 0,
+					targetOpkFungsiPengawas: 0,
+					targetOpkPencahayaan: 0,
+					targetOpkP2h: 0,
+					targetOpkSeatbelt: 0,
+					targetOpkSimper: 0,
+					targetOpkRoster: 0,
+					targetOpkFatigue: 0,
+					targetOpkLototo: 0,
+				},
 			} as const;
+
+			const supervisorNiks = new Set([
+				"C-027910",
+				"C-042739",
+				"C-079700",
+				"C-049954",
+				"C-075988",
+			]);
+
+			const importedAccessRole = (nik: string, role: string) => {
+				if (role === "PJO") return "pjo";
+				if (role === "HSE") return "hse";
+				if (supervisorNiks.has(nik.trim().toUpperCase())) return "supervisor";
+				return "crew";
+			};
 
 			const roleFlags = {
 				PJO: {
@@ -2139,6 +2169,11 @@ router.post(
 					isSapParticipant: true,
 				},
 				CREW: {
+					isPjo: false,
+					isHse: false,
+					isSapParticipant: false,
+				},
+				TE: {
 					isPjo: false,
 					isHse: false,
 					isSapParticipant: false,
@@ -2167,6 +2202,7 @@ router.post(
 				{ name: "Departemen", aliases: ["Departemen", "Department"] },
 				{ name: "Jabatan", aliases: ["Jabatan", "Position"] },
 				{ name: "Role", aliases: ["Role"] },
+				{ name: "FTW Category", aliases: ["FTW Category", "Kategori FTW"] },
 				{ name: "Status", aliases: ["Status", "Status Kehadiran"] },
 			];
 
@@ -2193,6 +2229,7 @@ router.post(
 				department: string;
 				jabatan: string;
 				role: keyof typeof defaultTargets;
+				ftwCategory: "GENERAL" | "DRIVER" | "NON_DRIVER";
 				isOnLeave: boolean;
 				targets: {
 					targetTta: number;
@@ -2224,9 +2261,8 @@ router.post(
 				const department = getValue(row, ["Departemen", "Department"]);
 				const jabatan = getValue(row, ["Jabatan", "Position"]);
 
-				const role = getValue(row, [
-					"Role",
-				]).toUpperCase() as keyof typeof defaultTargets;
+				const role = getValue(row, ["Role"]).toUpperCase() as keyof typeof defaultTargets;
+				const ftwCategory = (getValue(row, ["FTW Category", "Kategori FTW"]).toUpperCase() || "GENERAL") as "GENERAL" | "DRIVER" | "NON_DRIVER";
 
 				const readTarget = (
 					header: string,
@@ -2342,15 +2378,19 @@ router.post(
 					});
 					return;
 				}
-				if (!["PJO", "HSE", "PENGAWAS", "CREW"].includes(role)) {
+				if (!["PJO", "HSE", "PENGAWAS", "CREW", "TE"].includes(role)) {
 					errors.push({
 						row: excelRow,
 						nik,
-						reason: "Role wajib diisi dengan PJO, HSE, PENGAWAS, atau CREW",
+						reason: "Role wajib diisi dengan PJO, HSE, PENGAWAS, CREW, atau TE",
 					});
 					return;
 				}
 
+				if (!["GENERAL", "DRIVER", "NON_DRIVER"].includes(ftwCategory)) {
+					errors.push({ row: excelRow, nik, reason: "Kategori FTW harus GENERAL, DRIVER, atau NON_DRIVER" });
+					return;
+				}
 				const invalidTarget = Object.entries(targets).find(
 					([, value]) => value === null,
 				);
@@ -2370,6 +2410,7 @@ router.post(
 					department,
 					jabatan,
 					role,
+					ftwCategory,
 					isOnLeave: status === "CUTI",
 					targets: targets as {
 						targetTta: number;
@@ -2408,9 +2449,11 @@ router.post(
 								department: employee.department,
 								jabatan: employee.jabatan,
 								isOnLeave: employee.isOnLeave,
+								ftwCategory: employee.ftwCategory,
 
-								// Konfigurasi Role
+								// Role akun ditentukan oleh PJO/HSE dan allowlist NIK Supervisor.
 								...roleFlags[employee.role],
+								accessRole: importedAccessRole(employee.nik, employee.role),
 
 								// Target SAP dan OPK
 								...employee.targets,
@@ -2425,9 +2468,11 @@ router.post(
 							department: employee.department,
 							jabatan: employee.jabatan,
 							isOnLeave: employee.isOnLeave,
+							ftwCategory: employee.ftwCategory,
 
-							// Konfigurasi Role
+							// Role akun ditentukan oleh PJO/HSE dan allowlist NIK Supervisor.
 							...roleFlags[employee.role],
+							accessRole: importedAccessRole(employee.nik, employee.role),
 
 							// Target SAP dan OPK
 							...employee.targets,
