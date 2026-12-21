@@ -60,7 +60,7 @@ async function getAgendaForEdit(agendaId: string, actor: AccountSession) {
   const [agenda] = await db.select().from(safetyTalkAgendasTable)
     .where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
   if (!agenda) return undefined;
-  if (actor.role === "admin" || agenda.createdByUserId === actor.id) return agenda;
+  if (actor.role === "admin" || actor.role === "pjo") return agenda;
   if (actor.role === "supervisor" && actor.nik && agenda.speakerNik === actor.nik) return agenda;
   return undefined;
 }
@@ -112,12 +112,12 @@ router.get("/agendas", requireAccountRoles(...participantRoles), async (req, res
     createdAt: safetyTalkAgendasTable.createdAt,
     publishedAt: safetyTalkAgendasTable.publishedAt,
   }).from(safetyTalkAgendasTable)
-    .where(actor.role === "admin"
+    .where(actor.role === "admin" || actor.role === "pjo"
       ? undefined
       : actor.role === "worker"
         ? eq(safetyTalkAgendasTable.status, "PUBLISHED")
         : actor.role === "supervisor" && actor.nik
-          ? or(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.speakerNik, actor.nik))
+          ? eq(safetyTalkAgendasTable.speakerNik, actor.nik)
           : eq(safetyTalkAgendasTable.createdByUserId, actor.id))
     .orderBy(desc(safetyTalkAgendasTable.eventDate), desc(safetyTalkAgendasTable.createdAt))
     .limit(500);
