@@ -344,6 +344,9 @@ router.post("/agendas/:agendaId/start", requireAccountRoles(...participantRoles)
   const [agenda] = await db.select({ id: safetyTalkAgendasTable.id, status: safetyTalkAgendasTable.status })
     .from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
   if (!agenda || agenda.status !== "PUBLISHED") { res.status(404).json({ error: "Materi tidak ditemukan atau belum dipublikasikan." }); return; }
+  const todayInMakassar = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" });
+  const [agendaDate] = await db.select({ eventDate: safetyTalkAgendasTable.eventDate }).from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
+  if (agendaDate?.eventDate !== todayInMakassar) { res.status(409).json({ error: "Post Test hanya dapat dimulai pada tanggal pelaksanaan Safety Talk." }); return; }
   if (!actor.nik) { res.status(403).json({ error: "Akun belum terhubung dengan NIK karyawan." }); return; }
   const [member] = await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name })
     .from(teamMembersTable).where(and(eq(teamMembersTable.nik, actor.nik), eq(teamMembersTable.isActive, true))).limit(1);
