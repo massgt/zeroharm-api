@@ -439,6 +439,27 @@ router.post("/agendas/:agendaId/submit", requireAccountRoles(...participantRoles
   }
 });
 
+router.get("/my-history", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const participants = await db.select().from(safetyTalkParticipantsTable)
+    .where(eq(safetyTalkParticipantsTable.userId, actor.id))
+    .orderBy(desc(safetyTalkParticipantsTable.submittedAt));
+  const agendaIds = [...new Set(participants.map((participant) => participant.agendaId))];
+  const agendas = agendaIds.length ? await db.select().from(safetyTalkAgendasTable)
+    .where(inArray(safetyTalkAgendasTable.id, agendaIds)) : [];
+  const participantIds = participants.map((participant) => participant.id);
+  const answers = participantIds.length ? await db.select().from(safetyTalkAnswersTable)
+    .where(inArray(safetyTalkAnswersTable.participantId, participantIds)) : [];
+  const agendaById = new Map(agendas.map((agenda) => [agenda.id, agenda]));
+  const answersByParticipant = new Map<string, typeof answers>();
+  for (const answer of answers) answersByParticipant.set(answer.participantId, [...(answersByParticipant.get(answer.participantId) ?? []), answer]);
+  res.json({ history: participants.map((participant) => ({
+    ...participant,
+    agenda: agendaById.get(participant.agendaId) ?? null,
+    answers: answersByParticipant.get(participant.id) ?? [],
+  })) });
+});
+
 router.get("/agendas/:agendaId/my-result", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const [participant] = await db.select().from(safetyTalkParticipantsTable)
