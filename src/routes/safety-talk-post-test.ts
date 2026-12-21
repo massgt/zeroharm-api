@@ -17,7 +17,7 @@ import type { SafetyTalkQuestionOption } from "../db/schema/safety-talk-post-tes
 
 const router: IRouter = Router();
 const managerRoles = ["admin", "pjo", "supervisor"] as const;
-const participantRoles = ["admin", "pjo", "supervisor", "worker", "te", "technician"] as const;
+const participantRoles = ["admin", "pjo", "supervisor", "worker"] as const;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 type QuestionInput = {
@@ -114,7 +114,7 @@ router.get("/agendas", requireAccountRoles(...participantRoles), async (req, res
   }).from(safetyTalkAgendasTable)
     .where(actor.role === "admin"
       ? undefined
-      : ["worker", "te", "technician"].includes(actor.role)
+      : actor.role === "worker"
         ? eq(safetyTalkAgendasTable.status, "PUBLISHED")
         : actor.role === "supervisor" && actor.nik
           ? or(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.speakerNik, actor.nik))
