@@ -4,6 +4,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { userAccountsTable } from "./operations.js";
+import { teamMembersTable } from "./team-members.js";
 
 export type SafetyTalkQuestionOption = {
   key: string;
@@ -15,6 +16,7 @@ export const safetyTalkAgendasTable = pgTable("safety_talk_agendas", {
   title: text("title").notNull(),
   description: text("description"),
   speakerName: text("speaker_name").notNull(),
+  speakerNik: text("speaker_nik").references(() => teamMembersTable.nik, { onUpdate: "cascade", onDelete: "set null" }),
   speakerPosition: text("speaker_position"),
   eventDate: date("event_date", { mode: "string" }).notNull(),
   shift: text("shift").notNull(),
