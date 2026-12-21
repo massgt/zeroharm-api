@@ -490,7 +490,11 @@ router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), as
   const participantIds = participants.map((participant) => participant.id);
   const answers = participantIds.length ? await db.select().from(safetyTalkAnswersTable)
     .where(inArray(safetyTalkAnswersTable.participantId, participantIds)) : [];
-  res.json({ agenda, participants, answers });
+  const nicks = [...new Set(participants.map((participant) => participant.nik))];
+  const members = nicks.length ? await db.select({ nik: teamMembersTable.nik, jabatan: teamMembersTable.jabatan, department: teamMembersTable.department })
+    .from(teamMembersTable).where(inArray(teamMembersTable.nik, nicks)) : [];
+  const memberByNik = new Map(members.map((member) => [member.nik, member]));
+  res.json({ agenda, participants: participants.map((participant) => ({ ...participant, jabatan: memberByNik.get(participant.nik)?.jabatan ?? "-", department: memberByNik.get(participant.nik)?.department ?? "-" })), answers });
 });
 
 router.get("/agendas/:agendaId/export", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
