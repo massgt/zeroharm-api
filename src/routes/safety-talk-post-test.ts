@@ -115,8 +115,8 @@ router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker
       : actor.role === "worker"
         ? eq(safetyTalkAgendasTable.status, "PUBLISHED")
         : actor.role === "supervisor" && actor.nik
-          ? and(or(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.speakerNik, actor.nik)), eq(safetyTalkAgendasTable.status, "DRAFT"))
-          : and(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.status, "DRAFT")))
+          ? or(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.speakerNik, actor.nik))
+          : eq(safetyTalkAgendasTable.createdByUserId, actor.id))
     .orderBy(desc(safetyTalkAgendasTable.eventDate), desc(safetyTalkAgendasTable.createdAt))
     .limit(500);
   res.json({ agendas: rows });
