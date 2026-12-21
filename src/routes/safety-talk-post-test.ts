@@ -368,9 +368,9 @@ router.get("/agendas/:agendaId/my-result", requireAccountRoles("worker"), async 
 });
 
 router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
-  const [agenda] = await db.select().from(safetyTalkAgendasTable)
-    .where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
-  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
+  const actor = res.locals.account as AccountSession;
+  const agenda = await getAgendaForEdit(String(req.params.agendaId), actor);
+  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan atau Anda tidak memiliki akses." }); return; }
   const participants = await db.select().from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agenda.id))
     .orderBy(desc(safetyTalkParticipantsTable.submittedAt));
@@ -381,9 +381,9 @@ router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), as
 });
 
 router.get("/agendas/:agendaId/export", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
-  const [agenda] = await db.select().from(safetyTalkAgendasTable)
-    .where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
-  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
+  const actor = res.locals.account as AccountSession;
+  const agenda = await getAgendaForEdit(String(req.params.agendaId), actor);
+  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan atau Anda tidak memiliki akses." }); return; }
   const participants = await db.select().from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agenda.id))
     .orderBy(asc(safetyTalkParticipantsTable.participantName));
