@@ -129,7 +129,7 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
   const speakerNik = typeof body.speakerNik === "string" ? body.speakerNik.trim() : "";
   const eventDate = typeof body.eventDate === "string" ? body.eventDate : "";
   const shift = typeof body.shift === "string" ? body.shift : "";
-  if (!title || !speakerName || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
+  if (!title || !speakerNik || !/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
     res.status(400).json({ error: "Judul materi, NIK pembicara, tanggal, dan shift wajib diisi dengan format yang benar." });
     return;
   }
@@ -139,8 +139,9 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
   const [agenda] = await db.insert(safetyTalkAgendasTable).values({
     title,
     description: typeof body.description === "string" ? body.description.trim() || null : null,
-    speakerName,
-    speakerPosition: typeof body.speakerPosition === "string" ? body.speakerPosition.trim() || null : null,
+    speakerName: speaker.name,
+    speakerNik: speaker.nik,
+    speakerPosition: speaker.jabatan,
     eventDate,
     shift,
     qrToken: randomUUID(),
