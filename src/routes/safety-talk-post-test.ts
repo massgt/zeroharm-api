@@ -216,7 +216,7 @@ router.get("/agendas/:agendaId/questions/template", requireAccountRoles(...manag
 
 router.post("/agendas/:agendaId/questions/import", requireAccountRoles(...managerRoles), upload.single("file"), async (req, res): Promise<void> => {
   const agendaId = String(req.params.agendaId);
-  const agenda = await getAgendaForEdit(agendaId);
+  const agenda = await getAgendaForEdit(agendaId, res.locals.account as AccountSession);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Soal tidak dapat diubah setelah agenda dipublikasikan." }); return; }
   if (!req.file) { res.status(400).json({ error: "File Excel belum dipilih." }); return; }
@@ -262,7 +262,7 @@ router.post("/agendas/:agendaId/questions/import", requireAccountRoles(...manage
 
 router.post("/agendas/:agendaId/publish", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
   const agendaId = String(req.params.agendaId);
-  const agenda = await getAgendaForEdit(agendaId);
+  const agenda = await getAgendaForEdit(agendaId, res.locals.account as AccountSession);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
   if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Agenda bukan berstatus Draft." }); return; }
   const questions = await db.select({ id: safetyTalkQuestionsTable.id }).from(safetyTalkQuestionsTable)
