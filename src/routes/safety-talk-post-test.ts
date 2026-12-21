@@ -152,6 +152,51 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
 });
 
 
+router.put("/agendas/:agendaId", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const agendaId = String(req.params.agendaId);
+  const agenda = await getAgendaForEdit(agendaId, actor);
+  if (!agenda) { res.status(404).json({ error: "Materi tidak ditemukan atau Anda tidak memiliki akses." }); return; }
+  if (agenda.status !== "DRAFT") { res.status(409).json({ error: "Materi yang sudah dipublikasikan tidak dapat diubah." }); return; }
+  const body = req.body as Record<string, unknown>;
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const speakerNik = typeof body.speakerNik === "string" ? body.speakerNik.trim() : "";
+  const eventDate = typeof body.eventDate === "string" ? body.eventDate : "";
+  const shift = typeof body.shift === "string" ? body.shift : "";
+  if (!title || !speakerNik || !/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
+    res.status(400).json({ error: "Judul materi, NIK pembicara, tanggal, dan shift wajib diisi." }); return;
+  }
+  const [speaker] = await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan })
+    .from(teamMembersTable).where(and(eq(teamMembersTable.nik, speakerNik), eq(teamMembersTable.isActive, true))).limit(1);
+  if (!speaker) { res.status(400).json({ error: "NIK pembicara tidak ditemukan atau tidak aktif." }); return; }
+  const [updated] = await db.update(safetyTalkAgendasTable).set({
+    title,
+    description: typeof body.description === "string" ? body.description.trim() || null : null,
+    speakerName: speaker.name,
+    speakerNik: speaker.nik,
+    speakerPosition: speaker.jabatan,
+    eventDate,
+    shift,
+    updatedAt: new Date(),
+  }).where(and(eq(safetyTalkAgendasTable.id, agendaId), eq(safetyTalkAgendasTable.status, "DRAFT"))).returning();
+  if (!updated) { res.status(409).json({ error: "Materi berubah. Muat ulang daftar." }); return; }
+  res.json({ agenda: updated });
+});
+
+router.delete("/agendas/:agendaId", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const agendaId = String(req.params.agendaId);
+  const agenda = await getAgendaForEdit(agendaId, actor);
+  if (!agenda) { res.status(404).json({ error: "Materi tidak ditemukan atau Anda tidak memiliki akses." }); return; }
+  const [participant] = await db.select({ id: safetyTalkParticipantsTable.id }).from(safetyTalkParticipantsTable)
+    .where(eq(safetyTalkParticipantsTable.agendaId, agendaId)).limit(1);
+  if (participant) {
+    res.status(409).json({ error: "Materi sudah memiliki data peserta. Arsipkan materi agar riwayat dan nilai tetap terjaga." }); return;
+  }
+  await db.delete(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId));
+  res.json({ success: true });
+});
+
 router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
   const agenda = await getAgendaForEdit(String(req.params.agendaId), res.locals.account as AccountSession);
   if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan." }); return; }
