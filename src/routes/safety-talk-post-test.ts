@@ -16,6 +16,7 @@ import type { SafetyTalkQuestionOption } from "../db/schema/safety-talk-post-tes
 
 const router: IRouter = Router();
 const managerRoles = ["admin", "pjo", "supervisor"] as const;
+const participantRoles = ["admin", "pjo", "supervisor", "worker", "te", "technician"] as const;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 type QuestionInput = {
@@ -93,7 +94,7 @@ router.get("/speakers/lookup", requireAccountRoles(...managerRoles), async (req,
   res.json({ speaker });
 });
 
-router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker"), async (req, res): Promise<void> => {
+router.get("/agendas", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const rows = await db.select({
     id: safetyTalkAgendasTable.id,
@@ -112,7 +113,7 @@ router.get("/agendas", requireAccountRoles("admin", "pjo", "supervisor", "worker
   }).from(safetyTalkAgendasTable)
     .where(actor.role === "admin"
       ? undefined
-      : actor.role === "worker"
+      : ["worker", "te", "technician"].includes(actor.role)
         ? eq(safetyTalkAgendasTable.status, "PUBLISHED")
         : actor.role === "supervisor" && actor.nik
           ? or(eq(safetyTalkAgendasTable.createdByUserId, actor.id), eq(safetyTalkAgendasTable.speakerNik, actor.nik))
@@ -336,7 +337,7 @@ router.get("/agendas/:agendaId/questions", requireAccountRoles("admin", "pjo", "
   res.json({ agenda: { id: agenda.id, title: agenda.title, speakerName: agenda.speakerName, eventDate: agenda.eventDate, shift: agenda.shift }, questions });
 });
 
-router.post("/agendas/:agendaId/submit", requireAccountRoles("worker"), async (req, res): Promise<void> => {
+router.post("/agendas/:agendaId/submit", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const agendaId = String(req.params.agendaId);
   const [agenda] = await db.select().from(safetyTalkAgendasTable)
@@ -402,7 +403,7 @@ router.post("/agendas/:agendaId/submit", requireAccountRoles("worker"), async (r
   }
 });
 
-router.get("/agendas/:agendaId/my-result", requireAccountRoles("worker"), async (req, res): Promise<void> => {
+router.get("/agendas/:agendaId/my-result", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const [participant] = await db.select().from(safetyTalkParticipantsTable)
     .where(and(eq(safetyTalkParticipantsTable.agendaId, String(req.params.agendaId)), eq(safetyTalkParticipantsTable.userId, actor.id))).limit(1);
