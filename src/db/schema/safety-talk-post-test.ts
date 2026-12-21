@@ -30,6 +30,7 @@ export const safetyTalkAgendasTable = pgTable("safety_talk_agendas", {
 }, (t) => [
   index("safety_talk_agendas_date_status_idx").on(t.eventDate, t.status),
   index("safety_talk_agendas_creator_idx").on(t.createdByUserId, t.createdAt),
+  index("safety_talk_agendas_speaker_nik_idx").on(t.speakerNik, t.eventDate),
   check("safety_talk_agendas_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
   check("safety_talk_agendas_status_check", sql`${t.status} IN ('DRAFT','PUBLISHED','ARCHIVED')`),
   check("safety_talk_agendas_creator_role_check", sql`${t.createdByRole} IN ('admin','pjo','supervisor')`),
