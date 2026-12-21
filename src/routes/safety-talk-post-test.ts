@@ -8,6 +8,7 @@ import {
   safetyTalkAgendasTable,
   safetyTalkQuestionsTable,
   safetyTalkParticipantsTable,
+  safetyTalkAttemptsTable,
   safetyTalkAnswersTable,
   teamMembersTable,
 } from "../db/index.js";
@@ -337,6 +338,32 @@ router.get("/agendas/:agendaId/questions", requireAccountRoles("admin", "pjo", "
   res.json({ agenda: { id: agenda.id, title: agenda.title, speakerName: agenda.speakerName, eventDate: agenda.eventDate, shift: agenda.shift }, questions });
 });
 
+router.post("/agendas/:agendaId/start", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
+  const actor = res.locals.account as AccountSession;
+  const agendaId = String(req.params.agendaId);
+  const [agenda] = await db.select({ id: safetyTalkAgendasTable.id, status: safetyTalkAgendasTable.status })
+    .from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
+  if (!agenda || agenda.status !== "PUBLISHED") { res.status(404).json({ error: "Materi tidak ditemukan atau belum dipublikasikan." }); return; }
+  if (!actor.nik) { res.status(403).json({ error: "Akun belum terhubung dengan NIK karyawan." }); return; }
+  const [member] = await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name })
+    .from(teamMembersTable).where(and(eq(teamMembersTable.nik, actor.nik), eq(teamMembersTable.isActive, true))).limit(1);
+  if (!member) { res.status(403).json({ error: "Data peserta tidak ditemukan atau tidak aktif." }); return; }
+  const [completed] = await db.select({ id: safetyTalkParticipantsTable.id }).from(safetyTalkParticipantsTable)
+    .where(and(eq(safetyTalkParticipantsTable.agendaId, agendaId), eq(safetyTalkParticipantsTable.userId, actor.id))).limit(1);
+  if (completed) { res.status(409).json({ error: "Anda sudah menyelesaikan Post Test materi ini." }); return; }
+  const [existing] = await db.select().from(safetyTalkAttemptsTable)
+    .where(and(eq(safetyTalkAttemptsTable.agendaId, agendaId), eq(safetyTalkAttemptsTable.userId, actor.id))).limit(1);
+  if (existing) { res.json({ startedAt: existing.startedAt }); return; }
+  const [created] = await db.insert(safetyTalkAttemptsTable).values({
+    agendaId, userId: actor.id, nik: member.nik, participantName: member.name,
+  }).onConflictDoNothing().returning();
+  if (created) { res.status(201).json({ startedAt: created.startedAt }); return; }
+  const [raced] = await db.select().from(safetyTalkAttemptsTable)
+    .where(and(eq(safetyTalkAttemptsTable.agendaId, agendaId), eq(safetyTalkAttemptsTable.userId, actor.id))).limit(1);
+  if (!raced) { res.status(409).json({ error: "Sesi Post Test belum dapat dimulai. Silakan coba kembali." }); return; }
+  res.json({ startedAt: raced.startedAt });
+});
+
 router.post("/agendas/:agendaId/submit", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const agendaId = String(req.params.agendaId);
@@ -346,6 +373,11 @@ router.post("/agendas/:agendaId/submit", requireAccountRoles(...participantRoles
   const [member] = await db.select({ name: teamMembersTable.name, nik: teamMembersTable.nik })
     .from(teamMembersTable).where(eq(teamMembersTable.nik, actor.nik)).limit(1);
   if (!member) { res.status(403).json({ error: "Data peserta tidak ditemukan." }); return; }
+  const [attempt] = await db.select().from(safetyTalkAttemptsTable)
+    .where(and(eq(safetyTalkAttemptsTable.agendaId, agendaId), eq(safetyTalkAttemptsTable.userId, actor.id))).limit(1);
+  if (!attempt) { res.status(409).json({ error: "Mulai Post Test terlebih dahulu sebelum mengirim jawaban." }); return; }
+  const submittedAt = new Date();
+  const durationSeconds = Math.max(0, Math.floor((submittedAt.getTime() - attempt.startedAt.getTime()) / 1000));
   const submittedAnswers = req.body?.answers;
   if (!Array.isArray(submittedAnswers)) { res.status(400).json({ error: "Jawaban tidak valid." }); return; }
   const questions = await db.select().from(safetyTalkQuestionsTable)
@@ -389,12 +421,12 @@ router.post("/agendas/:agendaId/submit", requireAccountRoles(...participantRoles
     const participant = await db.transaction(async (tx) => {
       const [saved] = await tx.insert(safetyTalkParticipantsTable).values({
         agendaId, userId: actor.id, nik: member.nik, participantName: member.name,
-        totalWeight: String(totalWeight), earnedWeight: String(earnedWeight), scorePercentage: String(scorePercentage),
+        totalWeight: String(totalWeight), earnedWeight: String(earnedWeight), scorePercentage: String(scorePercentage), durationSeconds,
       }).returning();
       await tx.insert(safetyTalkAnswersTable).values(answerRows.map((answer) => ({ ...answer, participantId: saved.id })));
       return saved;
     });
-    res.status(201).json({ success: true, result: { submittedAt: participant.submittedAt, totalWeight, earnedWeight, scorePercentage } });
+    res.status(201).json({ success: true, result: { submittedAt: participant.submittedAt, totalWeight, earnedWeight, scorePercentage, durationSeconds } });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
       res.status(409).json({ error: "Anda sudah pernah mengerjakan Post Test untuk agenda ini." }); return;
