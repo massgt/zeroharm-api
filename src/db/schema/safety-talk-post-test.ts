@@ -57,6 +57,20 @@ export const safetyTalkQuestionsTable = pgTable("safety_talk_questions", {
   check("safety_talk_questions_options_array", sql`jsonb_typeof(${t.options}) = 'array' AND jsonb_array_length(${t.options}) >= 2`),
 ]);
 
+export const safetyTalkAttemptsTable = pgTable("safety_talk_attempts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  agendaId: uuid("agenda_id").notNull().references(() => safetyTalkAgendasTable.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "cascade" }),
+  nik: text("nik").notNull(),
+  participantName: text("participant_name").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("safety_talk_attempts_agenda_user_key").on(t.agendaId, t.userId),
+  unique("safety_talk_attempts_agenda_nik_key").on(t.agendaId, t.nik),
+  index("safety_talk_attempts_user_history_idx").on(t.userId, t.startedAt),
+]);
+
 export const safetyTalkParticipantsTable = pgTable("safety_talk_participants", {
   id: uuid("id").defaultRandom().primaryKey(),
   agendaId: uuid("agenda_id").notNull().references(() => safetyTalkAgendasTable.id, { onDelete: "restrict" }),
@@ -67,6 +81,7 @@ export const safetyTalkParticipantsTable = pgTable("safety_talk_participants", {
   totalWeight: numeric("total_weight", { precision: 10, scale: 2 }).notNull(),
   earnedWeight: numeric("earned_weight", { precision: 10, scale: 2 }).notNull(),
   scorePercentage: numeric("score_percentage", { precision: 6, scale: 2 }).notNull(),
+  durationSeconds: integer("duration_seconds").notNull().default(0),
 }, (t) => [
   unique("safety_talk_participants_agenda_user_key").on(t.agendaId, t.userId),
   unique("safety_talk_participants_agenda_nik_key").on(t.agendaId, t.nik),
