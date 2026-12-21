@@ -344,7 +344,8 @@ router.post("/agendas/:agendaId/start", requireAccountRoles(...participantRoles)
   const [agenda] = await db.select({ id: safetyTalkAgendasTable.id, status: safetyTalkAgendasTable.status })
     .from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
   if (!agenda || agenda.status !== "PUBLISHED") { res.status(404).json({ error: "Materi tidak ditemukan atau belum dipublikasikan." }); return; }
-  const todayInMakassar = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" });
+  const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const todayInMakassar = `${dateParts.find((part) => part.type === "year")?.value}-${dateParts.find((part) => part.type === "month")?.value}-${dateParts.find((part) => part.type === "day")?.value}`;
   const [agendaDate] = await db.select({ eventDate: safetyTalkAgendasTable.eventDate }).from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId)).limit(1);
   if (agendaDate?.eventDate !== todayInMakassar) { res.status(409).json({ error: "Post Test hanya dapat dimulai pada tanggal pelaksanaan Safety Talk." }); return; }
   if (!actor.nik) { res.status(403).json({ error: "Akun belum terhubung dengan NIK karyawan." }); return; }
