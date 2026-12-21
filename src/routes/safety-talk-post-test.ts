@@ -131,7 +131,7 @@ router.post("/agendas", requireAccountRoles(...managerRoles), async (req, res): 
   const speakerNik = typeof body.speakerNik === "string" ? body.speakerNik.trim() : "";
   const eventDate = typeof body.eventDate === "string" ? body.eventDate : "";
   const shift = typeof body.shift === "string" ? body.shift : "";
-  if (!title || !speakerNik || !/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
+  if (!title || !speakerNik || !/^d{4}-d{2}-d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
     res.status(400).json({ error: "Judul materi, NIK pembicara, tanggal, dan shift wajib diisi dengan format yang benar." });
     return;
   }
@@ -165,7 +165,7 @@ router.put("/agendas/:agendaId", requireAccountRoles(...managerRoles), async (re
   const speakerNik = typeof body.speakerNik === "string" ? body.speakerNik.trim() : "";
   const eventDate = typeof body.eventDate === "string" ? body.eventDate : "";
   const shift = typeof body.shift === "string" ? body.shift : "";
-  if (!title || !speakerNik || !/^\\d{4}-\\d{2}-\\d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
+  if (!title || !speakerNik || !/^d{4}-d{2}-d{2}$/.test(eventDate) || !["DAY", "NIGHT", "MOBILE"].includes(shift)) {
     res.status(400).json({ error: "Judul materi, NIK pembicara, tanggal, dan shift wajib diisi." }); return;
   }
   const [speaker] = await db.select({ nik: teamMembersTable.nik, name: teamMembersTable.name, jabatan: teamMembersTable.jabatan })
