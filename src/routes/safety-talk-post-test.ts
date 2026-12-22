@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import multer from "multer";
 import ExcelJS from "exceljs";
-import { and, asc, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, leftJoin, lte, or } from "drizzle-orm";
 import {
   db,
   safetyTalkAgendasTable,
@@ -11,6 +11,7 @@ import {
   safetyTalkAttemptsTable,
   safetyTalkAnswersTable,
   teamMembersTable,
+  userAccountsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import type { SafetyTalkQuestionOption } from "../db/schema/safety-talk-post-test.js";
@@ -110,8 +111,11 @@ router.get("/agendas", requireAccountRoles(...participantRoles), async (req, res
     qrToken: safetyTalkAgendasTable.qrToken,
     createdByRole: safetyTalkAgendasTable.createdByRole,
     createdAt: safetyTalkAgendasTable.createdAt,
+    createdByName: teamMembersTable.name,
     publishedAt: safetyTalkAgendasTable.publishedAt,
   }).from(safetyTalkAgendasTable)
+    .leftJoin(userAccountsTable, eq(safetyTalkAgendasTable.createdByUserId, userAccountsTable.id))
+    .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
     .where(actor.role === "admin" || actor.role === "pjo"
       ? undefined
       : actor.role === "worker"
