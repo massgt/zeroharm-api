@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, sql, type SQL 
 import {
   db, p5mSchedulesTable, p5mScheduleItemsTable, p5mSubmissionsTable,
   p5mSubmissionItemsTable, auditLogsTable, userAccountsTable, teamMembersTable,
-  reportLateRequestsTable, ftwApprovalAssignmentsTable, ftwSubmissionsTable, p5mResponsibilityCorrectionRequestsTable, userNotificationsTable,
+  ftwApprovalAssignmentsTable, ftwSubmissionsTable, p5mResponsibilityCorrectionRequestsTable, userNotificationsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita, isWithinReportDeadline, type ReportShift } from "../lib/report-deadlines.js";
