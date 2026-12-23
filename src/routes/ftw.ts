@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
   ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
-  reportLateRequestsTable, ftwApprovalAssignmentsTable, userNotificationsTable, userAccountsTable,
+  ftwApprovalAssignmentsTable, userNotificationsTable, userAccountsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita, isWithinReportDeadline, type ReportShift } from "../lib/report-deadlines.js";
@@ -23,78 +23,6 @@ type AnswerInput = {
 };
 
 
-router.post("/ftw/late-requests", requireAccountRoles(...readRoles), async (req, res): Promise<void> => {
-  const actor = res.locals.account as AccountSession;
-  const reportType = req.body?.reportType;
-  const eventDate = typeof req.body?.eventDate === "string" ? req.body.eventDate : "";
-  const shift = req.body?.shift;
-  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
-  if (!["FTW", "P5M"].includes(reportType) || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate) ||
-      !["DAY", "NIGHT", "MOBILE"].includes(shift) || !reason || reason.length > 1000) {
-    res.status(400).json({ error: "Jenis laporan, tanggal, shift, atau alasan izin tidak valid" }); return;
-  }
-  if (reportType === "P5M" && actor.role !== "supervisor") {
-    res.status(403).json({ error: "Pengajuan izin terlambat P5M hanya dapat dibuat oleh Pengawas" }); return;
-  }
-  if (reportType === "FTW" && actor.role === "pjo") {
-    res.status(403).json({ error: "PJO tidak mengajukan izin FTW melalui alur personel" }); return;
-  }
-  if (isWithinReportDeadline(eventDate, shift)) {
-    res.status(400).json({ error: "Pengajuan izin hanya diperlukan setelah batas H+2 WITA terlewati" }); return;
-  }
-  if (eventDate > new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Makassar" })) {
-    res.status(400).json({ error: "Tanggal laporan tidak boleh di masa depan" }); return;
-  }
-  const [existing] = await db.select().from(reportLateRequestsTable).where(and(
-    eq(reportLateRequestsTable.userId, actor.id),
-    eq(reportLateRequestsTable.reportType, reportType),
-    eq(reportLateRequestsTable.eventDate, eventDate),
-    eq(reportLateRequestsTable.shift, shift),
-  )).limit(1);
-  if (existing) {
-    res.status(409).json({ error: "Pengajuan izin untuk jenis laporan, tanggal, dan shift ini sudah pernah dibuat", request: existing }); return;
-  }
-  const [created] = await db.insert(reportLateRequestsTable).values({
-    reportType, userId: actor.id, nik: actor.nik, eventDate, shift, reason,
-  }).returning();
-  await db.insert(auditLogsTable).values({
-    actorUserId: actor.id, action: "request_late_permission", entityType: "report_late_request",
-    entityId: created.id, details: { reportType, eventDate, shift },
-  });
-  res.status(201).json(created);
-});
-
-router.get("/ftw/late-requests/mine", requireAccountRoles(...readRoles), async (_req, res): Promise<void> => {
-  const actor = res.locals.account as AccountSession;
-  const rows = await db.select().from(reportLateRequestsTable)
-    .where(eq(reportLateRequestsTable.userId, actor.id))
-    .orderBy(desc(reportLateRequestsTable.createdAt)).limit(100);
-  res.json(rows);
-});
-
-router.get("/ftw/late-requests", requireAccountRoles("admin", "pjo"), async (req, res): Promise<void> => {
-  const actor = res.locals.account as AccountSession;
-  const status = typeof req.query.status === "string" ? req.query.status : undefined;
-  const type = typeof req.query.reportType === "string" ? req.query.reportType : undefined;
-  if ((status && !["PENDING", "APPROVED", "REJECTED"].includes(status)) ||
-      (type && !["FTW", "P5M"].includes(type))) {
-    res.status(400).json({ error: "Filter pengajuan izin tidak valid" }); return;
-  }
-  const filters = [];
-  if (status) filters.push(eq(reportLateRequestsTable.status, status));
-  if (type) filters.push(eq(reportLateRequestsTable.reportType, type));
-  const rows = await db.select().from(reportLateRequestsTable)
-    .where(filters.length ? and(...filters) : undefined)
-    .orderBy(desc(reportLateRequestsTable.createdAt)).limit(500);
-  res.json(rows);
-});
-
-router.patch("/ftw/late-requests/:id/review", requireAccountRoles("admin"), async (req, res): Promise<void> => {
-  const actor = res.locals.account as AccountSession;
-  const decision = req.body?.decision;
-  const reviewNote = typeof req.body?.reviewNote === "string" ? req.body.reviewNote.trim() : "";
-  if (!["APPROVED", "REJECTED"].includes(decision) || (decision === "REJECTED" && !reviewNote)) {
-    res.status(400).json({ error: "Keputusan tidak valid. Alasan penolakan wajib diisi." }); return;
   }
   const requestId = String(req.params.id);
   const result = await db.transaction(async tx => {
