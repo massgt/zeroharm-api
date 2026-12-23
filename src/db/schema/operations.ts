@@ -109,7 +109,6 @@ export const p5mSubmissionsTable = pgTable("p5m_submissions", {
   supervisorUserId: uuid("supervisor_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
   shift: text("shift").notNull(),
   lateReason: text("late_reason"),
-  lateRequestId: uuid("late_request_id").references(() => reportLateRequestsTable.id, { onDelete: "restrict" }),
   notes: text("notes"),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
