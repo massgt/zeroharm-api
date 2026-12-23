@@ -23,35 +23,6 @@ type AnswerInput = {
 };
 
 
-  }
-  const requestId = String(req.params.id);
-  const result = await db.transaction(async tx => {
-    const [request] = await tx.select().from(reportLateRequestsTable)
-      .where(eq(reportLateRequestsTable.id, requestId)).limit(1);
-    if (!request) throw new Error("NOT_FOUND");
-    if (request.status !== "PENDING") throw new Error("ALREADY_REVIEWED");
-    const [updated] = await tx.update(reportLateRequestsTable).set({
-      status: decision, reviewedBy: actor.id, reviewedAt: new Date(),
-      reviewNote: reviewNote || null, updatedAt: new Date(),
-    }).where(and(eq(reportLateRequestsTable.id, requestId), eq(reportLateRequestsTable.status, "PENDING"))).returning();
-    if (!updated) throw new Error("ALREADY_REVIEWED");
-    await tx.insert(auditLogsTable).values({
-      actorUserId: actor.id, action: decision === "APPROVED" ? "approve_late_permission" : "reject_late_permission",
-      entityType: "report_late_request", entityId: requestId,
-      details: { reportType: request.reportType, eventDate: request.eventDate, shift: request.shift, reviewNote: reviewNote || null },
-    });
-    return updated;
-  }).catch(error => {
-    const message = error instanceof Error ? error.message : "";
-    if (message === "NOT_FOUND" || message === "ALREADY_REVIEWED") return { error: message };
-    throw error;
-  });
-  if ("error" in result) {
-    res.status(result.error === "NOT_FOUND" ? 404 : 409).json({ error: result.error === "NOT_FOUND" ? "Pengajuan izin tidak ditemukan" : "Pengajuan izin sudah diproses" }); return;
-  }
-  res.json(result);
-});
-
 router.get("/ftw/approval-queue", requireAccountRoles("admin", "pjo", "supervisor"), async (_req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const filters = actor.role === "supervisor"
