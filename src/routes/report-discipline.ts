@@ -80,7 +80,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
     db.select({
       id: p5mSubmissionsTable.id, scheduleDate: p5mSchedulesTable.scheduleDate, shift: p5mSubmissionsTable.shift,
       submittedAt: p5mSubmissionsTable.submittedAt, lateReason: p5mSubmissionsTable.lateReason,
-      lateRequestId: p5mSubmissionsTable.lateRequestId, supervisorUserId: p5mSubmissionsTable.supervisorUserId,
+      supervisorUserId: p5mSubmissionsTable.supervisorUserId,
       nik: userAccountsTable.nik, name: teamMembersTable.name,
     }).from(p5mSubmissionsTable).innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
