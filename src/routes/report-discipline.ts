@@ -76,7 +76,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
       approvedByUserId: ftwSubmissionsTable.approvedByUserId, name: teamMembersTable.name,
     }).from(ftwSubmissionsTable).leftJoin(teamMembersTable, eq(teamMembersTable.nik, ftwSubmissionsTable.nik))
       .where(ftwFilters.length ? and(...ftwFilters) : undefined)
-      .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt)).limit(5000),
+      .orderBy(desc(ftwSubmissionsTable.eventDate), desc(ftwSubmissionsTable.submittedAt)),
     db.select({
       id: p5mSubmissionsTable.id, scheduleDate: p5mSchedulesTable.scheduleDate, shift: p5mSubmissionsTable.shift,
       submittedAt: p5mSubmissionsTable.submittedAt, lateReason: p5mSubmissionsTable.lateReason,
@@ -86,14 +86,21 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
       .innerJoin(userAccountsTable, eq(p5mSubmissionsTable.supervisorUserId, userAccountsTable.id))
       .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
       .where(p5mFilters.length ? and(...p5mFilters) : undefined)
-      .orderBy(desc(p5mSchedulesTable.scheduleDate), desc(p5mSubmissionsTable.submittedAt)).limit(5000),
-    db.select().from(reportLateRequestsTable)
+      .orderBy(desc(p5mSchedulesTable.scheduleDate), desc(p5mSubmissionsTable.submittedAt)),
+    db.select({
+      id: reportLateRequestsTable.id, reportType: reportLateRequestsTable.reportType,
+      eventDate: reportLateRequestsTable.eventDate, shift: reportLateRequestsTable.shift,
+      reason: reportLateRequestsTable.reason, status: reportLateRequestsTable.status,
+      reviewNote: reportLateRequestsTable.reviewNote, createdAt: reportLateRequestsTable.createdAt,
+      nik: reportLateRequestsTable.nik, name: teamMembersTable.name,
+    }).from(reportLateRequestsTable)
+      .leftJoin(teamMembersTable, eq(reportLateRequestsTable.nik, teamMembersTable.nik))
       .where(and(
         ...(range.from ? [gte(reportLateRequestsTable.eventDate, range.from)] : []),
         ...(range.to ? [lte(reportLateRequestsTable.eventDate, range.to)] : []),
         ...(shift !== "ALL" ? [eq(reportLateRequestsTable.shift, shift)] : []),
         ...(actor.role === "supervisor" ? [eq(reportLateRequestsTable.userId, actor.id)] : []),
-      )).orderBy(desc(reportLateRequestsTable.createdAt)).limit(5000),
+      )).orderBy(desc(reportLateRequestsTable.createdAt)),
   ]);
 
   const ftwSubmittedOnTime = ftwRows.filter(row => isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
@@ -126,7 +133,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
     ...row, shiftLabel: shiftLabel(row.shift),
     submitStatus: isOnTime(row.submittedAt, row.scheduleDate, row.shift as "DAY" | "NIGHT" | "MOBILE") ? "TEPAT_WAKTU" : "TERLAMBAT",
   }));
-  const lateRequestStatus = lateRows.map(row => ({ id: row.id, reportType: row.reportType, eventDate: row.eventDate, shiftLabel: shiftLabel(row.shift), reason: row.reason, status: row.status, reviewNote: row.reviewNote, createdAt: row.createdAt }));
+  const lateRequestStatus = lateRows.map(row => ({ id: row.id, reportType: row.reportType, eventDate: row.eventDate, shiftLabel: shiftLabel(row.shift), nik: row.nik, name: row.name, reason: row.reason, status: row.status, reviewNote: row.reviewNote, createdAt: row.createdAt }));
   res.json({
     period, from: range.from ?? null, to: range.to ?? null,
     metrics: {
