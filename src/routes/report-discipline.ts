@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
 import { and, desc, eq, gte, lte, type SQL } from "drizzle-orm";
 import {
-  db, ftwSubmissionsTable, ftwAnswersTable, p5mSubmissionsTable, p5mSchedulesTable,
-  p5mSubmissionItemsTable, ftwApprovalAssignmentsTable, p5mResponsibilityCorrectionRequestsTable,
+  db, ftwSubmissionsTable, p5mSubmissionsTable, p5mSchedulesTable,
+  ftwApprovalAssignmentsTable, p5mResponsibilityCorrectionRequestsTable,
   auditLogsTable, userAccountsTable, teamMembersTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
