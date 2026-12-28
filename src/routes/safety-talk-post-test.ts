@@ -189,7 +189,7 @@ router.put("/agendas/:agendaId", requireAccountRoles(...managerRoles), async (re
   res.json({ agenda: updated });
 });
 
-router.delete("/agendas/:agendaId", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+router.delete("/agendas/:agendaId", requireAccountRoles("admin"), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
   const agendaId = String(req.params.agendaId);
   const agenda = await getAgendaForEdit(agendaId, actor);
