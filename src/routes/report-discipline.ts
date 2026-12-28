@@ -1,8 +1,9 @@
 import { Router, type IRouter } from "express";
 import { and, desc, eq, gte, lte, type SQL } from "drizzle-orm";
 import {
-  db, ftwSubmissionsTable, p5mSubmissionsTable, p5mSchedulesTable,
-  userAccountsTable, teamMembersTable,
+  db, ftwSubmissionsTable, ftwAnswersTable, p5mSubmissionsTable, p5mSchedulesTable,
+  p5mSubmissionItemsTable, ftwApprovalAssignmentsTable, p5mResponsibilityCorrectionRequestsTable,
+  auditLogsTable, userAccountsTable, teamMembersTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita } from "../lib/report-deadlines.js";
@@ -135,6 +136,51 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
     scope: actor.role === "supervisor" ? "SUPERVISOR" : "SITE",
     note: "Persentase dihitung dari laporan yang sudah disubmit. Crew yang belum melapor tetap dipantau manual oleh Admin/HSE.",
   });
+});
+
+
+router.delete("/report-discipline/ftw/:id", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const submissionId = String(req.params.id);
+  const actor = res.locals.account as AccountSession;
+  const [submission] = await db.select({
+    id: ftwSubmissionsTable.id, nik: ftwSubmissionsTable.nik,
+    eventDate: ftwSubmissionsTable.eventDate, shift: ftwSubmissionsTable.shift,
+    approvalStatus: ftwSubmissionsTable.approvalStatus,
+  }).from(ftwSubmissionsTable).where(eq(ftwSubmissionsTable.id, submissionId)).limit(1);
+  if (!submission) { res.status(404).json({ error: "Riwayat FTW tidak ditemukan." }); return; }
+  await db.transaction(async (tx) => {
+    await tx.delete(ftwSubmissionsTable).where(eq(ftwSubmissionsTable.id, submissionId));
+    await tx.insert(auditLogsTable).values({
+      actorUserId: actor.id, action: "delete", entityType: "ftw_submission",
+      entityId: submissionId,
+      details: { nik: submission.nik, eventDate: submission.eventDate, shift: submission.shift, approvalStatus: submission.approvalStatus, source: "report_discipline" },
+    });
+  });
+  res.json({ success: true });
+});
+
+router.delete("/report-discipline/p5m/:id", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const submissionId = String(req.params.id);
+  const actor = res.locals.account as AccountSession;
+  const [submission] = await db.select({
+    id: p5mSubmissionsTable.id, scheduleId: p5mSubmissionsTable.scheduleId,
+    supervisorUserId: p5mSubmissionsTable.supervisorUserId, shift: p5mSubmissionsTable.shift,
+    scheduleDate: p5mSchedulesTable.scheduleDate,
+  }).from(p5mSubmissionsTable)
+    .innerJoin(p5mSchedulesTable, eq(p5mSubmissionsTable.scheduleId, p5mSchedulesTable.id))
+    .where(eq(p5mSubmissionsTable.id, submissionId)).limit(1);
+  if (!submission) { res.status(404).json({ error: "Riwayat P5M tidak ditemukan." }); return; }
+  await db.transaction(async (tx) => {
+    await tx.delete(ftwApprovalAssignmentsTable).where(eq(ftwApprovalAssignmentsTable.p5mSubmissionId, submissionId));
+    await tx.delete(p5mResponsibilityCorrectionRequestsTable).where(eq(p5mResponsibilityCorrectionRequestsTable.p5mSubmissionId, submissionId));
+    await tx.delete(p5mSubmissionsTable).where(eq(p5mSubmissionsTable.id, submissionId));
+    await tx.insert(auditLogsTable).values({
+      actorUserId: actor.id, action: "delete", entityType: "p5m_submission",
+      entityId: submissionId,
+      details: { scheduleId: submission.scheduleId, scheduleDate: submission.scheduleDate, shift: submission.shift, supervisorUserId: submission.supervisorUserId, source: "report_discipline" },
+    });
+  });
+  res.json({ success: true });
 });
 
 export default router;
