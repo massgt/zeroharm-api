@@ -42,7 +42,7 @@ const isDashboardPreviewOrigin = (origin: string) =>
 
 const isDashboardProductionOrigin = (origin: string) =>
 	process.env.VERCEL_ENV === "production" &&
-	origin === "https://m-safe.vercel.app";
+	["https://m-safe.vercel.app", "https://m-safety.web.id", "https://www.m-safety.web.id"].includes(origin);
 
 app.use(
 	cors({
