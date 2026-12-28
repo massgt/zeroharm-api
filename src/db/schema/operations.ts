@@ -23,6 +23,22 @@ export const userAccountsTable = pgTable("user_accounts", {
   check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
 ]);
 
+export const userNotificationsTable = pgTable("user_notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "cascade" }),
+  type: text("type").notNull(),
+  title: text("title").notNull(),
+  message: text("message").notNull(),
+  entityType: text("entity_type"),
+  entityId: text("entity_id"),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("user_notifications_user_created_idx").on(t.userId, t.createdAt),
+  index("user_notifications_user_unread_idx").on(t.userId, t.readAt, t.createdAt),
+  check("user_notifications_type_check", sql`${t.type} IN ('FTW_SUBMITTED','FTW_WAITING_P5M','FTW_WAITING_APPROVAL','FTW_APPROVED','FTW_REJECTED','FTW_NEW_QUEUE','P5M_CORRECTION_REQUESTED')`),
+]);
+
 export const auditLogsTable = pgTable("audit_logs", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
   actorUserId: uuid("actor_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
@@ -36,6 +52,28 @@ export const auditLogsTable = pgTable("audit_logs", {
   index("audit_logs_actor_idx").on(t.actorUserId, t.createdAt),
 ]);
 
+export const reportLateRequestsTable = pgTable("report_late_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  reportType: text("report_type").notNull(),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  nik: text("nik").references(() => teamMembersTable.nik, { onUpdate: "cascade", onDelete: "restrict" }),
+  eventDate: date("event_date", { mode: "string" }).notNull(),
+  shift: text("shift").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("PENDING"),
+  reviewedBy: uuid("reviewed_by").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewNote: text("review_note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("report_late_requests_user_idx").on(t.userId, t.createdAt),
+  index("report_late_requests_status_idx").on(t.status, t.reportType, t.eventDate, t.shift),
+  check("report_late_requests_type_check", sql`${t.reportType} IN ('FTW','P5M')`),
+  check("report_late_requests_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
+  check("report_late_requests_status_check", sql`${t.status} IN ('PENDING','APPROVED','REJECTED')`),
+  check("report_late_requests_reason_check", sql`length(trim(${t.reason})) > 0`),
+]);
 export const p5mSchedulesTable = pgTable("p5m_schedules", {
   id: uuid("id").defaultRandom().primaryKey(),
   scheduleDate: date("schedule_date", { mode: "string" }).notNull().unique(),
@@ -80,6 +118,43 @@ export const p5mSubmissionsTable = pgTable("p5m_submissions", {
   index("p5m_submissions_supervisor_idx").on(t.supervisorUserId, t.submittedAt),
   check("p5m_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
   check("p5m_late_reason_nonblank", sql`${t.lateReason} IS NULL OR length(trim(${t.lateReason})) > 0`),
+]);
+
+export const ftwApprovalAssignmentsTable = pgTable("ftw_approval_assignments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  eventDate: date("event_date", { mode: "string" }).notNull(),
+  shift: text("shift").notNull(),
+  supervisorUserId: uuid("supervisor_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  p5mSubmissionId: uuid("p5m_submission_id").notNull().references(() => p5mSubmissionsTable.id, { onDelete: "restrict" }),
+  assignedBy: uuid("assigned_by").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  unique("ftw_approval_assignments_date_shift_key").on(t.eventDate, t.shift),
+  index("ftw_approval_assignments_supervisor_idx").on(t.supervisorUserId, t.eventDate, t.shift),
+  check("ftw_approval_assignments_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
+]);
+export const p5mResponsibilityCorrectionRequestsTable = pgTable("p5m_responsibility_correction_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  p5mSubmissionId: uuid("p5m_submission_id").notNull().references(() => p5mSubmissionsTable.id, { onDelete: "restrict" }),
+  requestedByUserId: uuid("requested_by_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  currentSupervisorUserId: uuid("current_supervisor_user_id").notNull().references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  currentShift: text("current_shift").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status").notNull().default("PENDING"),
+  newSupervisorUserId: uuid("new_supervisor_user_id").references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  newShift: text("new_shift"),
+  reviewedByUserId: uuid("reviewed_by_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewNote: text("review_note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("p5m_responsibility_corrections_status_idx").on(t.status, t.createdAt),
+  index("p5m_responsibility_corrections_submission_idx").on(t.p5mSubmissionId, t.createdAt),
+  uniqueIndex("p5m_responsibility_corrections_pending_unique_idx").on(t.p5mSubmissionId, t.currentShift).where(sql`${t.status} = 'PENDING'`),
+  check("p5m_responsibility_corrections_shift_check", sql`${t.currentShift} IN ('DAY','NIGHT','MOBILE') AND (${t.newShift} IS NULL OR ${t.newShift} IN ('DAY','NIGHT','MOBILE'))`),
+  check("p5m_responsibility_corrections_status_check", sql`${t.status} IN ('PENDING','APPROVED','REJECTED')`),
+  check("p5m_responsibility_corrections_reason_check", sql`length(trim(${t.reason})) > 0`),
 ]);
 
 export const p5mSubmissionItemsTable = pgTable("p5m_submission_items", {
@@ -156,12 +231,21 @@ export const ftwSubmissionsTable = pgTable("ftw_submissions", {
   fatigueStatus: text("fatigue_status").notNull().default("AMAN_BEKERJA"),
   scoringSnapshot: jsonb("scoring_snapshot").$type<Record<string, unknown>>().notNull().default({}),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  approvalStatus: text("approval_status").notNull().default("PENDING"),
+  assignedSupervisorUserId: uuid("assigned_supervisor_user_id").references(() => userAccountsTable.id, { onDelete: "restrict" }),
+  approvedByUserId: uuid("approved_by_user_id").references(() => userAccountsTable.id, { onDelete: "set null" }),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  approvalNote: text("approval_note"),
+  lateReason: text("late_reason"),
 }, (t) => [
   unique("ftw_submissions_nik_date_shift_key").on(t.nik, t.eventDate, t.shift),
   index("ftw_submissions_user_history_idx").on(t.userId, t.eventDate),
   index("ftw_submissions_date_idx").on(t.eventDate, t.shift),
   index("ftw_submissions_questionnaire_version_id_idx").on(t.questionnaireVersionId),
-  check("ftw_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT')`),
+  index("ftw_submissions_approval_queue_idx").on(t.approvalStatus, t.eventDate, t.shift),
+  index("ftw_submissions_assigned_supervisor_idx").on(t.assignedSupervisorUserId, t.approvalStatus, t.submittedAt),
+  check("ftw_submissions_approval_status_check", sql`${t.approvalStatus} IN ('QUEUED','PENDING','APPROVED','REJECTED','LEGACY','NOT_REQUIRED')`),
+  check("ftw_submissions_shift_check", sql`${t.shift} IN ('DAY','NIGHT','MOBILE')`),
   check("ftw_submissions_category_check", sql`${t.category} IN ('GENERAL','DRIVER','NON_DRIVER')`),
 ]);
 
