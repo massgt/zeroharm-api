@@ -197,10 +197,14 @@ router.delete("/agendas/:agendaId", requireAccountRoles("admin"), async (req, re
   const [participant] = await db.select({ id: safetyTalkParticipantsTable.id }).from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agendaId)).limit(1);
   if (participant) {
-    res.status(409).json({ error: "Materi sudah memiliki data peserta. Arsipkan materi agar riwayat dan nilai tetap terjaga." }); return;
+    await db.update(safetyTalkAgendasTable)
+      .set({ status: "ARCHIVED", updatedAt: new Date() })
+      .where(eq(safetyTalkAgendasTable.id, agendaId));
+    res.json({ success: true, archived: true, message: "Materi diarsipkan. Riwayat dan nilai peserta tetap tersimpan." });
+    return;
   }
   await db.delete(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, agendaId));
-  res.json({ success: true });
+  res.json({ success: true, archived: false });
 });
 
 router.get("/agendas/:agendaId/manage-questions", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
