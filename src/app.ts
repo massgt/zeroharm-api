@@ -44,6 +44,10 @@ const isDashboardProductionOrigin = (origin: string) =>
 	process.env.VERCEL_ENV === "production" &&
 	["https://m-safe.vercel.app", "https://m-safety.web.id", "https://www.m-safety.web.id"].includes(origin);
 
+const isDashboardStagingOrigin = (origin: string) =>
+	process.env.VERCEL_ENV === "preview" &&
+	origin === "https://staging.m-safety.web.id";
+
 app.use(
 	cors({
 		credentials: true,
@@ -52,6 +56,7 @@ app.use(
 				!origin ||
 				allowedOrigins.includes(origin) ||
 				isDashboardPreviewOrigin(origin) ||
+				isDashboardStagingOrigin(origin) ||
 				isDashboardProductionOrigin(origin)
 			) {
 				callback(null, true);
