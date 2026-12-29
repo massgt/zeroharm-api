@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq, gte, lte, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   db, ftwSubmissionsTable, p5mSubmissionsTable, p5mSchedulesTable,
   userAccountsTable, teamMembersTable,
@@ -90,6 +90,17 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
 
   ]);
 
+  const supervisorIds = [...new Set(ftwRows.map(row => row.assignedSupervisorUserId).filter((id): id is string => !!id))];
+  const supervisorAccounts = supervisorIds.length ? await db.select({
+    id: userAccountsTable.id, nik: userAccountsTable.nik, name: teamMembersTable.name,
+  }).from(userAccountsTable).leftJoin(teamMembersTable, eq(teamMembersTable.nik, userAccountsTable.nik))
+    .where(inArray(userAccountsTable.id, supervisorIds)) : [];
+  const supervisorById = new Map(supervisorAccounts.map(row => [row.id, row]));
+  const ftwWithSupervisor = ftwRows.map(row => ({
+    ...row,
+    supervisor: row.assignedSupervisorUserId ? supervisorById.get(row.assignedSupervisorUserId) ?? null : null,
+  }));
+
   const ftwSubmittedOnTime = ftwRows.filter(row => isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
   const p5mSubmittedOnTime = p5mRows.filter(row => isOnTime(row.submittedAt, row.scheduleDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
   const decided = ftwRows.filter(row => ["APPROVED", "REJECTED"].includes(row.approvalStatus) && row.approvedAt);
@@ -125,7 +136,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
     metrics: {
       ftw: { submitted: ftwRows.length, onTime: ftwSubmittedOnTime.length, late: ftwRows.length - ftwSubmittedOnTime.length, percent: percent(ftwSubmittedOnTime.length, ftwRows.length) },
       p5m: { submitted: p5mRows.length, onTime: p5mSubmittedOnTime.length, late: p5mRows.length - p5mSubmittedOnTime.length, percent: percent(p5mSubmittedOnTime.length, p5mRows.length) },
-      approval: { decided: decided.length, onTime: approvalOnTime.length, late: decided.length - approvalOnTime.length, percent: percent(approvalOnTime.length, decided.length), overduePending: overduePending.length, queued: queued.length },
+      approval: { decided: decided.length, onTime: approvalOnTime.length, late: approvalLate.length, percent: percent(approvalOnTime.length, decided.length), overduePending: overduePending.length, queued: queued.length },
       rejected: ftwRows.filter(row => row.approvalStatus === "REJECTED").length,
       pending: ftwRows.filter(row => row.approvalStatus === "PENDING").length,
     },
