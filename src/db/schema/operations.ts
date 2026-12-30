@@ -23,6 +23,21 @@ export const userAccountsTable = pgTable("user_accounts", {
   check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
 ]);
 
+export const pushSubscriptionsTable = pgTable("push_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  expirationTime: numeric("expiration_time", { mode: "number" }),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+}, (t) => [
+  index("push_subscriptions_user_idx").on(t.userId, t.createdAt),
+]);
+
 export const userNotificationsTable = pgTable("user_notifications", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "cascade" }),
