@@ -1,5 +1,5 @@
 import {
-  pgTable, uuid, text, boolean, integer, date, timestamp, jsonb,
+  pgTable, uuid, text, boolean, integer, date, timestamp, jsonb, bigint,
   numeric, bigserial, index, unique, uniqueIndex, check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -29,7 +29,7 @@ export const pushSubscriptionsTable = pgTable("push_subscriptions", {
   endpoint: text("endpoint").notNull().unique(),
   p256dh: text("p256dh").notNull(),
   auth: text("auth").notNull(),
-  expirationTime: numeric("expiration_time", { mode: "number" }),
+  expirationTime: bigint("expiration_time", { mode: "number" }),
   userAgent: text("user_agent"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
