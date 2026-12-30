@@ -1,5 +1,5 @@
 import {
-  pgTable, uuid, text, boolean, integer, date, timestamp, jsonb,
+  pgTable, uuid, text, boolean, integer, date, timestamp, jsonb, bigint,
   numeric, bigserial, index, unique, uniqueIndex, check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -21,6 +21,21 @@ export const userAccountsTable = pgTable("user_accounts", {
   index("user_accounts_role_active_idx").on(t.role, t.isActive),
   check("user_accounts_role_check", sql`${t.role} IN ('admin','pjo','supervisor','hse','te','technician','worker')`),
   check("user_accounts_role_nik_check", sql`(${t.role} = 'worker' AND ${t.nik} IS NOT NULL) OR ${t.role} <> 'worker'`),
+]);
+
+export const pushSubscriptionsTable = pgTable("push_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => userAccountsTable.id, { onDelete: "cascade" }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  expirationTime: bigint("expiration_time", { mode: "number" }),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+}, (t) => [
+  index("push_subscriptions_user_idx").on(t.userId, t.createdAt),
 ]);
 
 export const userNotificationsTable = pgTable("user_notifications", {

@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, desc, eq, gte, lte, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, type SQL } from "drizzle-orm";
 import {
   db, ftwSubmissionsTable, p5mSubmissionsTable, p5mSchedulesTable,
   ftwApprovalAssignmentsTable, p5mResponsibilityCorrectionRequestsTable,
@@ -91,6 +91,13 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
 
   ]);
 
+  const supervisorIds = [...new Set(ftwRows.map(row => row.assignedSupervisorUserId).filter((id): id is string => !!id))];
+  const supervisorAccounts = supervisorIds.length ? await db.select({
+    id: userAccountsTable.id, nik: userAccountsTable.nik, name: teamMembersTable.name,
+  }).from(userAccountsTable).leftJoin(teamMembersTable, eq(teamMembersTable.nik, userAccountsTable.nik))
+    .where(inArray(userAccountsTable.id, supervisorIds)) : [];
+  const supervisorById = new Map(supervisorAccounts.map(row => [row.id, row]));
+
   const ftwSubmittedOnTime = ftwRows.filter(row => isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
   const p5mSubmittedOnTime = p5mRows.filter(row => isOnTime(row.submittedAt, row.scheduleDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
   const decided = ftwRows.filter(row => ["APPROVED", "REJECTED"].includes(row.approvalStatus) && row.approvedAt);
@@ -113,7 +120,7 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
   const approvalLate = decided.filter(row => !isOnTime(row.approvedAt!, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE"));
 
   const ftwData = ftwRows.map(row => ({
-    ...row, shiftLabel: shiftLabel(row.shift), submitStatus: isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE") ? "TEPAT_WAKTU" : "TERLAMBAT",
+    ...row, supervisorName: row.assignedSupervisorUserId ? supervisorById.get(row.assignedSupervisorUserId)?.name ?? null : null, supervisorNik: row.assignedSupervisorUserId ? supervisorById.get(row.assignedSupervisorUserId)?.nik ?? null : null, shiftLabel: shiftLabel(row.shift), submitStatus: isOnTime(row.submittedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE") ? "TEPAT_WAKTU" : "TERLAMBAT",
     approvalTimeliness: row.approvedAt ? (isOnTime(row.approvedAt, row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE") ? "TEPAT_WAKTU" : "TERLAMBAT") : null,
     deadline: getReportDeadlineWita(row.eventDate, row.shift as "DAY" | "NIGHT" | "MOBILE"),
   }));
