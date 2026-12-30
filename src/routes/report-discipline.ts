@@ -148,4 +148,14 @@ router.get("/report-discipline", requireAccountRoles(...allowedRoles), async (re
   });
 });
 
+router.delete("/report-discipline/ftw/:id", requireAccountRoles("admin"), async (req, res): Promise<void> => {
+  const id = typeof req.params.id === "string" ? req.params.id : "";
+  if (!id) { res.status(400).json({ error: "ID laporan FTW tidak valid." }); return; }
+  const [deleted] = await db.delete(ftwSubmissionsTable)
+    .where(eq(ftwSubmissionsTable.id, id))
+    .returning({ id: ftwSubmissionsTable.id });
+  if (!deleted) { res.status(404).json({ error: "Laporan FTW tidak ditemukan." }); return; }
+  res.json({ success: true, id: deleted.id });
+});
+
 export default router;
