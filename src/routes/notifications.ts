@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import webpush from "web-push";
+import webpush = require("web-push");
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db, pushSubscriptionsTable, userNotificationsTable } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
