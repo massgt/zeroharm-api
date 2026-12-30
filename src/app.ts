@@ -32,10 +32,9 @@ const allowedOrigins = (process.env.FRONTEND_ORIGINS ?? "")
 	.map((origin) => origin.trim())
 	.filter(Boolean);
 
-// Allow only this project's Vercel dashboard preview URLs in preview deployments.
-// Production continues to use the explicit FRONTEND_ORIGINS allowlist.
+// Allow only this project's Vercel dashboard deployment URLs, including
+// feature-branch deployments that may run with VERCEL_ENV=production.
 const isDashboardPreviewOrigin = (origin: string) =>
-	process.env.VERCEL_ENV === "preview" &&
 	/^https:\/\/zeroharm-dashboard(?:-[a-z0-9-]+)?-sigit-wijayas-projects\.vercel\.app$/.test(
 		origin,
 	);
