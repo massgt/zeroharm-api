@@ -130,6 +130,15 @@ router.patch("/ftw/submissions/:id/approval", requireAccountRoles("admin", "supe
     const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 409;
     res.status(status).json({ error: result.error === "NOT_FOUND" ? "FTW tidak ditemukan" : result.error === "FORBIDDEN" ? "FTW ini bukan tanggung jawab approval Anda" : "FTW sudah diproses atau tidak lagi menunggu approval" }); return;
   }
+  const shiftLabel = result.shift === "DAY" ? "Shift 1" : result.shift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+  await sendFtwPush(result.userId, {
+    title: result.approvalStatus === "APPROVED" ? "FTW disetujui" : "FTW ditolak",
+    body: result.approvalStatus === "APPROVED"
+      ? `FTW tanggal ${result.eventDate} · ${shiftLabel} telah disetujui Pengawas.${note ? " Catatan: " + note : ""}`
+      : `FTW tanggal ${result.eventDate} · ${shiftLabel} ditolak. Catatan Pengawas: ${note}`,
+    url: "/ftw",
+    tag: `ftw-decision-${result.id}`,
+  }, req.log);
   res.json(result);
 });
 
@@ -435,28 +444,32 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
       });
       return {
         submission: { ...submission, answers: insertedAnswers },
-        pushRecipients: [
-          actor.id,
-          ...(assignment && approvalRequired ? [assignment.supervisorUserId] : []),
-        ],
+        crewNotification: {
+          title: "FTW berhasil dikirim",
+          body: !approvalRequired
+            ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Role Anda tidak memerlukan approval Pengawas.`
+            : assignment
+              ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim dan menunggu approval Pengawas.`
+              : `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Laporan menunggu P5M agar dapat diteruskan ke Pengawas.`,
+        },
+        supervisorUserId: assignment && approvalRequired ? assignment.supervisorUserId : null,
         shiftLabel,
-        approvalRequired,
-        hasAssignment: Boolean(assignment),
       };
     });
-    const pushBody = result.approvalRequired && result.hasAssignment
-      ? `FTW baru dari ${member.name ?? "Personel"} tanggal ${eventDate} · ${result.shiftLabel} menunggu approval Anda.`
-      : result.approvalRequired
-        ? `FTW tanggal ${eventDate} · ${result.shiftLabel} berhasil dikirim dan menunggu penanggung jawab P5M.`
-        : `FTW tanggal ${eventDate} · ${result.shiftLabel} berhasil dikirim.`;
-    await Promise.all(result.pushRecipients.map((userId, index) => sendFtwPush(userId, {
-      title: index === 0 ? "FTW berhasil dikirim" : "FTW baru menunggu approval",
-      body: index === 0
-        ? pushBody
-        : `FTW baru dari ${member.name ?? "Personel"} tanggal ${eventDate} · ${result.shiftLabel} menunggu approval Anda.`,
+    await sendFtwPush(actor.id, {
+      title: result.crewNotification.title,
+      body: result.crewNotification.body,
       url: "/ftw",
-      tag: `ftw-submission-${result.submission.id}-${userId}`,
-    }, req.log)));
+      tag: `ftw-submission-${result.submission.id}-crew`,
+    }, req.log);
+    if (result.supervisorUserId) {
+      await sendFtwPush(result.supervisorUserId, {
+        title: "FTW baru dalam antrean approval",
+        body: `Ada FTW baru dari ${member.name ?? "Personel"} tanggal ${eventDate} · ${result.shiftLabel} yang menunggu approval Anda.`,
+        url: "/ftw/approval",
+        tag: `ftw-submission-${result.submission.id}-supervisor`,
+      }, req.log);
+    }
     res.status(201).json(result.submission);
   } catch (error) {
     req.log?.error({ err: error }, "FTW submission failed");
