@@ -118,11 +118,9 @@ router.get("/agendas", requireAccountRoles(...participantRoles), async (req, res
     .leftJoin(teamMembersTable, eq(userAccountsTable.nik, teamMembersTable.nik))
     .where(actor.role === "admin" || actor.role === "pjo"
       ? undefined
-      : actor.role === "worker"
-        ? eq(safetyTalkAgendasTable.status, "PUBLISHED")
-        : actor.role === "supervisor" && actor.nik
-          ? eq(safetyTalkAgendasTable.speakerNik, actor.nik)
-          : eq(safetyTalkAgendasTable.createdByUserId, actor.id))
+      : actor.role === "worker" || actor.role === "supervisor"
+        ? or(eq(safetyTalkAgendasTable.status, "PUBLISHED"), eq(safetyTalkAgendasTable.createdByUserId, actor.id))
+        : eq(safetyTalkAgendasTable.createdByUserId, actor.id))
     .orderBy(desc(safetyTalkAgendasTable.eventDate), desc(safetyTalkAgendasTable.createdAt))
     .limit(500);
   res.json({ agendas: rows });
@@ -513,10 +511,12 @@ router.get("/reports", requireAccountRoles("admin"), async (req, res): Promise<v
   });
 });
 
-router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+router.get("/agendas/:agendaId/report", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
-  const agenda = await getAgendaForEdit(String(req.params.agendaId), actor);
-  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan atau Anda tidak memiliki akses." }); return; }
+  const [agenda] = await db.select().from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
+  const [member] = actor.nik ? await db.select({ isSapParticipant: teamMembersTable.isSapParticipant }).from(teamMembersTable).where(and(eq(teamMembersTable.nik, actor.nik), eq(teamMembersTable.isActive, true))).limit(1) : [];
+  const canViewReport = actor.role === "admin" || actor.role === "pjo" || (Boolean(member?.isSapParticipant) && agenda?.status === "PUBLISHED");
+  if (!agenda || !canViewReport) { res.status(404).json({ error: "Hasil Post Test tidak ditemukan atau akses khusus PIC SAP." }); return; }
   const participants = await db.select().from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agenda.id))
     .orderBy(desc(safetyTalkParticipantsTable.submittedAt));
@@ -530,10 +530,12 @@ router.get("/agendas/:agendaId/report", requireAccountRoles(...managerRoles), as
   res.json({ agenda, participants: participants.map((participant) => ({ ...participant, jabatan: memberByNik.get(participant.nik)?.jabatan ?? "-", department: memberByNik.get(participant.nik)?.department ?? "-" })), answers });
 });
 
-router.get("/agendas/:agendaId/export", requireAccountRoles(...managerRoles), async (req, res): Promise<void> => {
+router.get("/agendas/:agendaId/export", requireAccountRoles(...participantRoles), async (req, res): Promise<void> => {
   const actor = res.locals.account as AccountSession;
-  const agenda = await getAgendaForEdit(String(req.params.agendaId), actor);
-  if (!agenda) { res.status(404).json({ error: "Agenda tidak ditemukan atau Anda tidak memiliki akses." }); return; }
+  const [agenda] = await db.select().from(safetyTalkAgendasTable).where(eq(safetyTalkAgendasTable.id, String(req.params.agendaId))).limit(1);
+  const [member] = actor.nik ? await db.select({ isSapParticipant: teamMembersTable.isSapParticipant }).from(teamMembersTable).where(and(eq(teamMembersTable.nik, actor.nik), eq(teamMembersTable.isActive, true))).limit(1) : [];
+  const canExport = actor.role === "admin" || actor.role === "pjo" || (Boolean(member?.isSapParticipant) && agenda?.status === "PUBLISHED");
+  if (!agenda || !canExport) { res.status(404).json({ error: "Hasil Post Test tidak ditemukan atau akses khusus PIC SAP." }); return; }
   const participants = await db.select().from(safetyTalkParticipantsTable)
     .where(eq(safetyTalkParticipantsTable.agendaId, agenda.id))
     .orderBy(asc(safetyTalkParticipantsTable.participantName));
