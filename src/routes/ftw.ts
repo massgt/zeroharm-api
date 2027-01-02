@@ -1,15 +1,54 @@
 import { Router, type IRouter } from "express";
 import ExcelJS from "exceljs";
+import * as webpush from "web-push";
 import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or } from "drizzle-orm";
 import {
   db, teamMembersTable, ftwQuestionnaireVersionsTable, ftwQuestionsTable,
   ftwQuestionOptionsTable, ftwSubmissionsTable, ftwAnswersTable, auditLogsTable,
-  ftwApprovalAssignmentsTable, userNotificationsTable, userAccountsTable,
+  ftwApprovalAssignmentsTable, userNotificationsTable, userAccountsTable, pushSubscriptionsTable,
 } from "../db/index.js";
 import { requireAccountRoles, type AccountSession } from "../lib/account-auth.js";
 import { getReportDeadlineWita, isWithinReportDeadline, type ReportShift } from "../lib/report-deadlines.js";
 
 const router: IRouter = Router();
+
+async function sendFtwPush(userId: string, payload: { title: string; body: string; url: string; tag: string }, log: { error: (obj: unknown, message: string) => void }): Promise<void> {
+  const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+  const subject = process.env.VAPID_SUBJECT?.trim();
+  if (!publicKey || !privateKey || !subject) {
+    log.error({}, "Web Push skipped: VAPID configuration is incomplete");
+    return;
+  }
+  try {
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+    const subscriptions = await db.select({
+      id: pushSubscriptionsTable.id,
+      endpoint: pushSubscriptionsTable.endpoint,
+      p256dh: pushSubscriptionsTable.p256dh,
+      auth: pushSubscriptionsTable.auth,
+    }).from(pushSubscriptionsTable).where(eq(pushSubscriptionsTable.userId, userId));
+    const outcomes = await Promise.allSettled(subscriptions.map(async (subscription) => {
+      await webpush.sendNotification({
+        endpoint: subscription.endpoint,
+        keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+      }, JSON.stringify(payload));
+      await db.update(pushSubscriptionsTable).set({ lastUsedAt: new Date() })
+        .where(eq(pushSubscriptionsTable.id, subscription.id));
+    }));
+    const expiredIds = subscriptions.filter((_subscription, index) => {
+      const outcome = outcomes[index];
+      return outcome.status === "rejected" && typeof outcome.reason === "object" &&
+        outcome.reason !== null && "statusCode" in outcome.reason &&
+        [404, 410].includes(Number((outcome.reason as { statusCode?: number }).statusCode));
+    }).map(subscription => subscription.id);
+    if (expiredIds.length) await db.delete(pushSubscriptionsTable).where(inArray(pushSubscriptionsTable.id, expiredIds));
+    const failed = outcomes.filter(outcome => outcome.status === "rejected").length;
+    if (failed) log.error({ userId, failed, total: subscriptions.length }, "Some FTW push notifications failed");
+  } catch (error) {
+    log.error({ err: error, userId }, "FTW push notification dispatch failed");
+  }
+}
 const readRoles = ["admin", "pjo", "supervisor", "worker"] as const;
 const submissionRoles = ["admin", "pjo", "supervisor", "worker"] as const;
 const monitorRoles = ["admin", "pjo", "supervisor"] as const;
@@ -91,6 +130,15 @@ router.patch("/ftw/submissions/:id/approval", requireAccountRoles("admin", "supe
     const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 409;
     res.status(status).json({ error: result.error === "NOT_FOUND" ? "FTW tidak ditemukan" : result.error === "FORBIDDEN" ? "FTW ini bukan tanggung jawab approval Anda" : "FTW sudah diproses atau tidak lagi menunggu approval" }); return;
   }
+  const shiftLabel = result.shift === "DAY" ? "Shift 1" : result.shift === "MOBILE" ? "Tim Mobile" : "Shift 2";
+  await sendFtwPush(result.userId, {
+    title: result.approvalStatus === "APPROVED" ? "FTW disetujui" : "FTW ditolak",
+    body: result.approvalStatus === "APPROVED"
+      ? `FTW tanggal ${result.eventDate} · ${shiftLabel} telah disetujui Pengawas.${note ? " Catatan: " + note : ""}`
+      : `FTW tanggal ${result.eventDate} · ${shiftLabel} ditolak. Catatan Pengawas: ${note}`,
+    url: "/ftw",
+    tag: `ftw-decision-${result.id}`,
+  }, req.log);
   res.json(result);
 });
 
@@ -394,9 +442,35 @@ router.post("/ftw/submissions", requireAccountRoles(...submissionRoles), async (
         actorUserId: actor.id, action: "submit", entityType: "ftw_submission",
         entityId: submission.id, details: { nik: member.nik, eventDate, shift, category: "GENERAL", answerCount: insertedAnswers.length, totalScore, fatigueStatus },
       });
-      return { ...submission, answers: insertedAnswers };
+      return {
+        submission: { ...submission, answers: insertedAnswers },
+        crewNotification: {
+          title: "FTW berhasil dikirim",
+          body: !approvalRequired
+            ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Role Anda tidak memerlukan approval Pengawas.`
+            : assignment
+              ? `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim dan menunggu approval Pengawas.`
+              : `FTW tanggal ${eventDate} · ${shiftLabel} berhasil dikirim. Laporan menunggu P5M agar dapat diteruskan ke Pengawas.`,
+        },
+        supervisorUserId: assignment && approvalRequired ? assignment.supervisorUserId : null,
+        shiftLabel,
+      };
     });
-    res.status(201).json(result);
+    await sendFtwPush(actor.id, {
+      title: result.crewNotification.title,
+      body: result.crewNotification.body,
+      url: "/ftw",
+      tag: `ftw-submission-${result.submission.id}-crew`,
+    }, req.log);
+    if (result.supervisorUserId) {
+      await sendFtwPush(result.supervisorUserId, {
+        title: "FTW baru dalam antrean approval",
+        body: `Ada FTW baru dari ${member.name ?? "Personel"} tanggal ${eventDate} · ${result.shiftLabel} yang menunggu approval Anda.`,
+        url: "/ftw/approval",
+        tag: `ftw-submission-${result.submission.id}-supervisor`,
+      }, req.log);
+    }
+    res.status(201).json(result.submission);
   } catch (error) {
     req.log?.error({ err: error }, "FTW submission failed");
     res.status(409).json({ error: "FTW untuk NIK, tanggal, dan shift ini sudah pernah dikirim atau data tidak valid" });
